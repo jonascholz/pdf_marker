@@ -3,9 +3,12 @@ package io.github.jonascholz.pdfreader;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
+import android.util.Base64;
 import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.View;
@@ -21,10 +24,15 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.Collections;
 import java.util.Locale;
 
@@ -36,12 +44,14 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final int PICK_PDF = 1;
+    private static final int SAVE_EXPORT = 2;
 
     private WebView web;
     private View markLine; // shown in highlight/comment mode: pinned to the top edge of the screen, above the page
     private Uri doc;
     private SharedPreferences marks;
     private int[] cutout = {0, 0, 0, 0}; // safe insets in px: top, right, bottom, left
+    private OutputStream exportOut; // the annotated copy being received from the page, into exportFile()
 
     @Override
     protected void onCreate(Bundle state) {
@@ -120,6 +130,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == SAVE_EXPORT) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) saveExport(data.getData());
+            else exportFile().delete();
+            return;
+        }
         if (requestCode != PICK_PDF) return;
         if (resultCode != RESULT_OK || data == null || data.getData() == null) {
             finish();
@@ -179,6 +194,46 @@ public class MainActivity extends Activity {
                 cutout[0] / d, cutout[1] / d, cutout[2] / d, cutout[3] / d), null);
     }
 
+    private File exportFile() {
+        return new File(getCacheDir(), "export.pdf");
+    }
+
+    /** Asks where to save the annotated copy (system "save as" dialog). */
+    private void askWhereToSave() {
+        String name = displayName(doc);
+        if (name == null) name = "document.pdf";
+        if (name.toLowerCase(Locale.ROOT).endsWith(".pdf")) name = name.substring(0, name.length() - 4);
+        Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/pdf")
+                .putExtra(Intent.EXTRA_TITLE, name + " (annotated).pdf");
+        startActivityForResult(save, SAVE_EXPORT);
+    }
+
+    private void saveExport(Uri target) {
+        File f = exportFile();
+        boolean ok = false;
+        try (InputStream in = new FileInputStream(f); OutputStream out = getContentResolver().openOutputStream(target, "wt")) {
+            if (out != null) {
+                byte[] buf = new byte[65536];
+                for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+                ok = true;
+            }
+        } catch (IOException | SecurityException ignored) {
+        }
+        f.delete();
+        Toast.makeText(this, ok ? "Annotated PDF saved" : "Could not save the PDF", Toast.LENGTH_SHORT).show();
+    }
+
+    private String displayName(Uri uri) {
+        if (uri == null) return null;
+        try (Cursor c = getContentResolver().query(uri, new String[] {OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) return c.getString(0);
+        } catch (RuntimeException ignored) {
+        }
+        return uri.getLastPathSegment();
+    }
+
     private WebResourceResponse serve(Uri url) {
         if (!HOST.equals(url.getHost()) || url.getPath() == null) return null;
         String path = url.getPath();
@@ -221,6 +276,45 @@ public class MainActivity extends Activity {
                 markLine.setBackgroundColor(comment ? 0xFF5B9BE0 : 0xFFF0A060);
                 markLine.setVisibility(on ? View.VISIBLE : View.GONE);
             });
+        }
+
+        // Export of the annotated copy: base64 chunks into a cache file, then the "save as" dialog.
+        // Each returns false on a write error.
+        @JavascriptInterface
+        public synchronized boolean exportBegin() {
+            try {
+                if (exportOut != null) exportOut.close();
+                exportOut = new FileOutputStream(exportFile());
+                return true;
+            } catch (IOException e) {
+                exportOut = null;
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public synchronized boolean exportChunk(String b64) {
+            try {
+                if (exportOut == null) return false;
+                exportOut.write(Base64.decode(b64, Base64.DEFAULT));
+                return true;
+            } catch (IOException | IllegalArgumentException e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public synchronized boolean exportEnd() {
+            if (exportOut == null) return false;
+            try {
+                exportOut.close();
+            } catch (IOException e) {
+                return false;
+            } finally {
+                exportOut = null;
+            }
+            runOnUiThread(MainActivity.this::askWhereToSave);
+            return true;
         }
 
         @JavascriptInterface

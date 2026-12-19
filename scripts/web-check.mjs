@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright-core';
-import { PDFDocument, StandardFonts, degrees } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFArray, PDFDict, StandardFonts, degrees } from 'pdf-lib';
 
 const ROOT = 'app/src/main/assets';
 const shots = process.argv[2] ?? join(tmpdir(), 'pdf-reader-check');
@@ -235,6 +235,50 @@ check((await stored())[0].find((m) => m.c != null)?.c === 'Edited', 'comment edi
 await tap(l7.x + 30, l7.y + l7.h / 2);
 await press('#note [data-note=delete]');
 check((await markCount()) === 2 && (await page.locator('.marks > .dot').count()) === 0, 'comment deleted');
+
+// Export: a copy of the PDF with every mark as a highlight annotation, comments as their text (+ a popup).
+await press('#btn-comment');
+await dragPath(l7.x + 2, l7.y + l7.h / 2, l7.x + l7.w * 0.6, l7.y + l7.h / 2);
+await page.fill('#note textarea', 'Exported note ä€');
+await press('#note [data-note=save]');
+await press('#btn-comment');
+await page.evaluate(() => document.querySelectorAll('.page')[1].scrollIntoView());
+await sleep(300);
+const r1b = await spanBox(1, 'line 1:');
+await press('#btn-mark');
+await dragPath(r1b.x + r1b.w / 2, r1b.y + 2, r1b.x + r1b.w / 2, r1b.y + r1b.h / 3);
+await press('#btn-mark');
+await page.evaluate(() => scrollTo(0, 0));
+await sleep(300);
+await press('#btn-settings');
+const [download] = await Promise.all([page.waitForEvent('download'), press('#settings [data-action=export]')]);
+const out = await readFile(await download.path());
+await download.saveAs(join(shots, 'exported.pdf'));
+check(Buffer.compare(out.subarray(0, pdfBytes.length), Buffer.from(pdfBytes)) === 0 && out.length > pdfBytes.length,
+  'export appends to the original bytes (incremental update)', `${pdfBytes.length} → ${out.length}`);
+const exported = await PDFDocument.load(out);
+const annots = exported.getPages().map((pg) => {
+  const list = pg.node.lookupMaybe(PDFName.of('Annots'), PDFArray);
+  return list ? list.asArray().map((ref) => exported.context.lookup(ref, PDFDict)) : [];
+});
+const get = (d, k) => d.lookup(PDFName.of(k));
+const highlights = annots.map((list) => list.filter((d) => get(d, 'Subtype')?.toString() === '/Highlight'));
+const want = (await stored())[0];
+const perPage = want.reduce((acc, m) => ((acc[m.p] = (acc[m.p] ?? 0) + 1), acc), []);
+check(highlights.every((h, n) => h.length === (perPage[n] ?? 0)), 'one highlight annotation per mark, on its page',
+  JSON.stringify({ got: highlights.map((h) => h.length), want: perPage }));
+const noted = highlights[0].find((d) => get(d, 'Contents'));
+const quad = noted && get(noted, 'QuadPoints').asArray().map((n) => n.asNumber());
+// line 7 baseline at y = 780 - 6 * 24 = 636, size 14, starting at x = 60
+check(noted?.lookup(PDFName.of('Contents')).decodeText() === 'Exported note ä€' && get(noted, 'Popup') && get(get(noted, 'AP'), 'N'),
+  'comment exported as the annotation text, with a popup and an appearance');
+check(quad && quad.length === 8 && Math.abs(quad[0] - 60) < 4 && quad[1] > 640 && quad[1] < 660 && quad[5] > 626 && quad[5] < 640 && quad[2] > 200,
+  'comment highlight sits on its line in PDF coordinates', JSON.stringify(quad));
+const turned = highlights[1][0] && get(highlights[1][0], 'QuadPoints').asArray().map((n) => n.asNumber());
+check(turned && turned.length === 8 && Math.abs(turned[0] - 60) < 4 && turned[1] > 770 && turned[1] < 800, 'highlight on the rotated page in PDF coordinates', JSON.stringify(turned));
+const colors = highlights.flat().map((d) => get(d, 'C').asArray().map((n) => Math.round(n.asNumber() * 255)).join(','));
+check(colors.includes('255,195,138') && colors.includes('188,220,255'), 'highlight colors match the app (orange, blue for comments)', colors.join(' '));
+check(!(await page.isVisible('#settings')), 'settings close after export');
 
 // Night mode from the settings: a switch, stays open, pages inverted, remembered across reloads.
 const isDark = () => page.evaluate(() => document.documentElement.classList.contains('dark'));

@@ -17,6 +17,19 @@ const app = window.Android ?? {
     line.hidden = !m;
     line.className = m;
   },
+  // Export: base64 chunks, then a download instead of Android's save dialog.
+  exportBegin() {
+    this.parts = [];
+  },
+  exportChunk(b64) {
+    this.parts.push(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
+  },
+  exportEnd() {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(this.parts, { type: 'application/pdf' }));
+    a.download = 'annotated.pdf';
+    a.click();
+  },
 };
 
 const $ = (id) => document.getElementById(id);
@@ -29,6 +42,7 @@ const msgEl = $('msg');
 
 const MAX_CANVAS_PIXELS = 10e6;
 const pages = []; // { i, el, page, w, marksEl, canvas, task, want, tl, tlDiv, textReady, near }
+let pdfDoc = null;
 let docKey = '';
 let marks = []; // [{ p: page index, r: [[x, y, w, h], ...], c?: comment text }]
 let mode = ''; // '' (reading) | 'mark' | 'comment'
@@ -68,7 +82,7 @@ async function main() {
     if (pw === null) task.destroy();
     else update(pw);
   };
-  const pdf = await task.promise;
+  const pdf = (pdfDoc = await task.promise);
   for (let n = 1; n <= pdf.numPages; n++) {
     addPage(await pdf.getPage(n));
     // Back to where reading stopped, re-applied while pages load until the spot is reachable (unless the user moved).
@@ -362,6 +376,7 @@ $('btn-comment').addEventListener('click', () => {
 });
 $('btn-settings').addEventListener('click', () => {
   settingsEl.querySelector('[data-action=undo]').disabled = !undoStack.length;
+  settingsEl.querySelector('[data-action=export]').disabled = !marks.length || !pdfDoc;
   settingsEl.hidden = !settingsEl.hidden;
 });
 
@@ -377,6 +392,10 @@ const settingsActions = {
   },
   clear() {
     if (marks.length && confirm('Remove all highlights and comments in this document?')) setMarks([]);
+    return false;
+  },
+  export() {
+    exportPdf().catch((e) => alert('Export failed: ' + (e?.message ?? e)));
     return false;
   },
   night() {
@@ -401,6 +420,78 @@ function setNight(dark) {
 }
 
 setNight(app.load(NIGHT_KEY) === '1');
+
+// ---- Export: a copy of the PDF with the highlights and comments as standard PDF annotations ----
+// pdf.js writes them (incremental update of the original bytes) from "new annotation" entries in its annotation storage.
+
+const EXPORT_KEY = 'pdfjs_internal_editor_export_'; // the prefix pdf.js reads new annotations from
+const HIGHLIGHT = 9; // pdfjs AnnotationEditorType.HIGHLIGHT
+const MARK_RGB = [255, 195, 138]; // --mark
+const COMMENT_RGB = [188, 220, 255]; // --comment
+
+// One mark as a pdf.js highlight: quad points and outlines in PDF user space.
+function annotationFor(m) {
+  const page = pages[m.p].page;
+  const vp = page.getViewport({ scale: 1 });
+  // The lines of one mark must not overlap: the appearance is filled even-odd, an overlap would be a hole.
+  const rects = m.r.map(([x, y, w, h]) => [x, y, x + w, y + h]).sort((a, b) => a[1] - b[1]);
+  for (let k = 1; k < rects.length; k++) {
+    for (let j = 0; j < k; j++) {
+      const [a, b] = [rects[j], rects[k]];
+      if (a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]) b[1] = Math.min(a[3], b[3]);
+    }
+  }
+  const quadPoints = [];
+  const outlines = [];
+  const xs = [];
+  const ys = [];
+  for (const [l, t, r, b] of rects) {
+    if (b <= t) continue;
+    const pt = (fx, fy) => vp.convertToPdfPoint(fx * vp.width, fy * vp.height);
+    const [tl, tr, bl, br] = [pt(l, t), pt(r, t), pt(l, b), pt(r, b)];
+    quadPoints.push(...tl, ...tr, ...bl, ...br);
+    outlines.push([...tl, ...tr, ...br, ...bl]);
+    for (const q of [tl, tr, bl, br]) {
+      xs.push(q[0]);
+      ys.push(q[1]);
+    }
+  }
+  const rect = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  const a = { annotationType: HIGHLIGHT, pageIndex: m.p, color: m.c != null ? COMMENT_RGB : MARK_RGB, opacity: 1, rotation: 0, quadPoints, outlines, rect };
+  if (m.c) {
+    const right = page.view[2] + 1; // the note opens beside the page, as pdf.js places it
+    a.popup = { contents: m.c, deleted: false, rect: [right, rect[3] - 100, right + 180, rect[3]] };
+  }
+  return a;
+}
+
+async function exportPdf() {
+  const storage = pdfDoc.annotationStorage;
+  const keys = [];
+  marks.forEach((m, k) => {
+    if (!pages[m.p] || !m.r.length) return;
+    keys.push(EXPORT_KEY + k);
+    storage.setValue(EXPORT_KEY + k, annotationFor(m));
+  });
+  let bytes;
+  try {
+    bytes = await pdfDoc.saveDocument();
+  } finally {
+    keys.forEach((k) => storage.remove(k));
+  }
+  const ok = (r) => {
+    if (r === false) throw new Error('could not write the file');
+  };
+  ok(app.exportBegin());
+  const CHUNK = 3 * 65536; // a multiple of 3: chunks encode to base64 without padding in between
+  for (let o = 0; o < bytes.length; o += CHUNK) {
+    const part = bytes.subarray(o, o + CHUNK);
+    let bin = '';
+    for (let k = 0; k < part.length; k += 8192) bin += String.fromCharCode(...part.subarray(k, k + 8192));
+    ok(app.exportChunk(btoa(bin)));
+  }
+  ok(app.exportEnd());
+}
 
 // ---- Comments ----
 
