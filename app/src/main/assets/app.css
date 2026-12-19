@@ -1,6 +1,9 @@
 :root {
   --cut-top: 0px; --cut-right: 0px; --cut-bottom: 0px; --cut-left: 0px;
   --mark: #ffc38a; /* pastel orange */
+  --comment: #bcdcff; /* pastel blue */
+  --mark-line: #f0a060; /* deeper tones for the mode line and active buttons */
+  --comment-line: #5b9be0;
 }
 html, body { margin: 0; background: #3a3a3a; }
 /* No double-tap zoom: double tap toggles mark mode. Pinch zoom stays. */
@@ -23,61 +26,111 @@ body {
 /* Opaque rects blended once as a group: overlapping rects don't darken. */
 .marks { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply; }
 .marks > div { position: absolute; background: var(--mark); border-radius: 2px; }
+.marks > div.c { background: var(--comment); }
+.marks > .dot { width: 7px; height: 7px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--comment-line); }
 
 .marking .textLayer span { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 
-#menu {
-  position: fixed;
-  inset: 0;
-  z-index: 10;
+/* Controls layer: covers the visible screen; app.js keeps it there while pinch-zoomed. */
+#ui { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; transform-origin: 0 0; pointer-events: none; z-index: 10; }
+#ui > * { pointer-events: auto; }
+#ui [hidden] { display: none; }
+#ui button { font: inherit; -webkit-tap-highlight-color: transparent; }
+
+/* Small, unobtrusive buttons in the lower right. */
+#controls {
+  position: absolute;
+  right: calc(var(--cut-right) + 8px);
+  bottom: calc(var(--cut-bottom) + 8px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#controls button {
+  width: 30px; height: 30px;
+  padding: 6px;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(40 40 40 / 0.35);
+  color: rgb(255 255 255 / 0.9);
+}
+#controls svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+#btn-mark[aria-pressed="true"] { background: var(--mark-line); color: #222; }
+#btn-comment[aria-pressed="true"] { background: var(--comment-line); color: #fff; }
+
+/* Settings: a small popover above the buttons. */
+#settings {
+  position: absolute;
+  right: calc(var(--cut-right) + 8px);
+  bottom: calc(var(--cut-bottom) + 8px + 3 * 30px + 2 * 6px + 8px);
+  min-width: 170px;
+  padding: 4px 0;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.3);
+}
+#settings button {
   display: flex;
   align-items: center;
-  justify-content: center;
-  background: rgb(0 0 0 / 0.4);
-}
-#menu[hidden] { display: none; }
-#menu .sheet {
-  min-width: 220px;
-  padding: 6px 0;
-  border-radius: 12px;
-  background: #fff;
-  box-shadow: 0 6px 24px rgb(0 0 0 / 0.35);
-}
-#menu button {
-  display: block;
+  justify-content: space-between;
   width: 100%;
-  padding: 14px 20px;
+  padding: 11px 16px;
   border: 0;
   background: none;
   color: #222;
-  font: inherit;
-  font-size: 16px;
+  font-size: 15px;
   text-align: left;
 }
-#menu button:active { background: #eee; }
-#menu button:disabled { color: #aaa; background: none; }
+#settings button:active { background: #eee; }
+#settings button:disabled { color: #aaa; background: none; }
+.switch { position: relative; width: 30px; height: 16px; margin-left: 16px; border-radius: 8px; background: #bbb; }
+.switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: left 0.15s; }
+[aria-pressed="true"] > .switch { background: var(--comment-line); }
+[aria-pressed="true"] > .switch::after { left: 16px; }
 
-/* Mark mode line for browser testing; the app draws it as a native view (MainActivity.markLine). */
-#mode {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 3px;
-  background: #f0a060; /* a deeper tone of --mark, visible against white pages */
-  z-index: 5;
-  pointer-events: none;
+/* Comment editor: at the top, clear of the keyboard. */
+#note {
+  position: absolute;
+  top: calc(var(--cut-top) + 10px);
+  left: calc(var(--cut-left) + 10px);
+  right: calc(var(--cut-right) + 10px);
+  padding: 10px;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.3);
 }
-#mode[hidden] { display: none; }
+#note textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  font: 16px sans-serif;
+  resize: none;
+}
+#note .row { display: flex; gap: 4px; margin-top: 6px; }
+#note .row button { padding: 8px 12px; border: 0; border-radius: 6px; background: none; color: #222; font-size: 15px; }
+#note [data-note=delete] { color: #c0392b; margin-right: auto; }
+#note [data-note=cancel] { margin-left: auto; }
+#note [data-note=delete]:not([hidden]) + [data-note=cancel] { margin-left: 0; }
+#note [data-note=save] { color: var(--comment-line); font-weight: bold; }
 
-/* Dark mode: pages inverted (softened: white → near black, black → light gray), hues kept.
-   Markings sit inside the page, so they turn into a dark orange behind light text. Photos look inverted too. */
+/* Night mode: pages inverted (softened: white → near black, black → light gray), hues kept.
+   Markings sit inside the page, so they turn dark behind light text. Photos look inverted too. */
 .dark body { background: #000; } /* pages are #1a1a1a: the gaps stay visible */
 .dark .page { filter: invert(0.9) hue-rotate(180deg); }
-.dark #menu .sheet { background: #2c2c2c; }
-.dark #menu button { color: #e6e6e6; }
-.dark #menu button:active { background: #3a3a3a; }
-.dark #menu button:disabled { color: #777; background: none; }
+.dark #settings, .dark #note { background: #2c2c2c; }
+.dark #controls button:not([aria-pressed="true"]) { background: rgb(255 255 255 / 0.14); }
+.dark #settings button, .dark #note .row button { color: #e6e6e6; }
+.dark #settings button:active { background: #3a3a3a; }
+.dark #settings button:disabled { color: #777; }
+.dark #note textarea { background: #1e1e1e; color: #e6e6e6; border-color: #555; }
+.dark #note [data-note=save] { color: #8ec0f5; }
+
+/* Mode line for browser testing; the app draws it as a native view (MainActivity.markLine). */
+#mode { position: absolute; top: 0; left: 0; right: 0; height: 3px; }
+#mode.mark { background: var(--mark-line); }
+#mode.comment { background: var(--comment-line); }
 
 #msg { color: #ddd; text-align: center; padding: 40vh 24px 0; }
 #msg:empty { display: none; }

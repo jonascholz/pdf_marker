@@ -9,14 +9,33 @@
 </head>
 <body>
 <div id="pages"></div>
-<div id="menu" hidden>
-  <div class="sheet">
+<div id="ui">
+  <div id="mode" hidden></div>
+  <div id="note" hidden>
+    <textarea rows="3" placeholder="Comment"></textarea>
+    <div class="row">
+      <button data-note="delete">Delete</button>
+      <button data-note="cancel">Cancel</button>
+      <button data-note="save">Save</button>
+    </div>
+  </div>
+  <div id="settings" hidden>
     <button data-action="undo">Undo</button>
-    <button data-action="reset">Reset markings</button>
-    <button data-action="theme">Dark mode</button>
+    <button data-action="clear">Clear all</button>
+    <button data-action="night" aria-pressed="false">Night mode <span class="switch"></span></button>
+  </div>
+  <div id="controls">
+    <button id="btn-settings" aria-label="Settings">
+      <svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+    </button>
+    <button id="btn-mark" aria-label="Highlight" aria-pressed="false">
+      <svg viewBox="0 0 24 24"><path d="M14.5 4.5l5 5L10 19H5v-5z"/></svg>
+    </button>
+    <button id="btn-comment" aria-label="Comment" aria-pressed="false">
+      <svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>
+    </button>
   </div>
 </div>
-<div id="mode" hidden></div>
 <div id="msg"></div>
 </body>
 </html>

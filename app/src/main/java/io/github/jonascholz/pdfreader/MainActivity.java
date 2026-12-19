@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
     private static final int PICK_PDF = 1;
 
     private WebView web;
-    private View markLine; // shown in mark mode: pinned to the top edge of the screen, above the page
+    private View markLine; // shown in highlight/comment mode: pinned to the top edge of the screen, above the page
     private Uri doc;
     private SharedPreferences marks;
     private int[] cutout = {0, 0, 0, 0}; // safe insets in px: top, right, bottom, left
@@ -56,7 +56,6 @@ public class MainActivity extends Activity {
         web = new WebView(this);
         web.setBackgroundColor(0xFF3A3A3A);
         markLine = new View(this);
-        markLine.setBackgroundColor(0xFFF0A060); // a deeper tone of the pastel orange markings
         markLine.setVisibility(View.GONE);
         FrameLayout root = new FrameLayout(this);
         root.addView(web);
@@ -214,8 +213,14 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void setMarking(boolean on) {
-            runOnUiThread(() -> markLine.setVisibility(on ? View.VISIBLE : View.GONE));
+        public void setMode(String mode) {
+            // Deeper tones of the pastel highlight (orange) and comment (blue) colors.
+            boolean comment = "comment".equals(mode);
+            boolean on = comment || "mark".equals(mode);
+            runOnUiThread(() -> {
+                markLine.setBackgroundColor(comment ? 0xFF5B9BE0 : 0xFFF0A060);
+                markLine.setVisibility(on ? View.VISIBLE : View.GONE);
+            });
         }
 
         @JavascriptInterface

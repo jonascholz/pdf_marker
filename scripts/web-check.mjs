@@ -1,6 +1,6 @@
 // Browser check of the viewer (app/src/main/assets) in headless mobile Chromium:
-// renders a generated PDF, then double tap → mark mode, drag → marking saved, reload → marking shown,
-// reading position, rotated page, triple-tap menu, reset, undo, dark mode. Needs `npm run assets` first. Usage: node scripts/web-check.mjs [screenshotDir]
+// renders a generated PDF, then highlight button → drag → marking saved, reload → marking shown,
+// reading position, rotated page, buttons, settings, clear all, undo, comments, night mode, pinch zoom. Needs `npm run assets` first. Usage: node scripts/web-check.mjs [screenshotDir]
 import { createServer } from 'node:http';
 import { readFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
@@ -54,14 +54,11 @@ async function tap(x, y) {
   await sleep(40);
   await touch('touchEnd', x, y);
 }
-async function multiTap(n, x, y) {
-  for (let k = 0; k < n; k++) {
-    if (k) await sleep(80);
-    await tap(x, y);
-  }
-  await sleep(450); // a double tap acts once no third tap came
+// Taps a control by touch (the viewer ignores touches that start on its controls; the click does the work).
+async function press(selector) {
+  await page.tap(selector);
+  await sleep(80);
 }
-const doubleTap = (x, y) => multiTap(2, x, y);
 async function dragPath(x0, y0, x1, y1, steps = 8) {
   await touch('touchStart', x0, y0);
   for (let s = 1; s <= steps; s++) {
@@ -102,13 +99,20 @@ await page.screenshot({ path: join(shots, '1-open.png') });
 const line1 = await spanBox(0, 'line 1:');
 check(line1 && near(line1.x, (60 * 390) / 595, 3), 'text layer aligned with the page', JSON.stringify(line1));
 
-// Double tap on text toggles mark mode without marking anything.
-await doubleTap(200, 400);
-check(await page.isVisible('#mode'), 'double tap turns mark mode on');
+// Controls: three small buttons stacked in the lower right corner.
+const ctl = await page.locator('#controls').boundingBox();
+const btn = await page.locator('#btn-settings').boundingBox();
+check(near(ctl.x + ctl.width, 390 - 8, 1) && near(ctl.y + ctl.height, 844 - 8, 1) && btn.width === 30 && btn.height === 30,
+  'small buttons in the lower right', JSON.stringify({ ctl, btn }));
+const pressed = (id) => page.getAttribute(id, 'aria-pressed');
+
+// Highlight button: mode on, orange line along the top; a tap on text marks nothing.
+await press('#btn-mark');
+check((await pressed('#btn-mark')) === 'true' && (await page.getAttribute('#mode', 'class')) === 'mark', 'highlight button turns highlight mode on');
 const modeBox = await page.locator('#mode').boundingBox();
-check(modeBox.y === 0 && modeBox.height === 3 && modeBox.width === 390, 'mark mode shows a 3px line along the top', JSON.stringify(modeBox));
-await page.screenshot({ path: join(shots, '1b-mode-line.png'), clip: { x: 0, y: 0, width: 390, height: 40 } });
-check((await stored()).length === 0, 'double tap marks nothing');
+check(modeBox.y === 0 && modeBox.height === 3 && modeBox.width === 390, 'mode shows a 3px line along the top', JSON.stringify(modeBox));
+await tap(line1.x + 20, line1.y + line1.h / 2);
+check((await stored()).length === 0, 'a tap on text marks nothing');
 
 // Drag along line 1 from its start to the middle.
 const scroll0 = await page.evaluate(() => scrollY);
@@ -129,11 +133,11 @@ saved = await stored();
 check(saved[0].length === 2 && saved[0][1].r.length === 3, 'multi-line mark has one rect per line', JSON.stringify(saved[0][1]));
 await page.screenshot({ path: join(shots, '2-marked.png') });
 
-// Mark mode off: drags scroll, nothing new is marked.
-await doubleTap(200, 600);
-check(!(await page.isVisible('#mode')), 'double tap turns mark mode off');
+// Highlight button again: mode off, drags scroll, nothing new is marked.
+await press('#btn-mark');
+check((await pressed('#btn-mark')) === 'false' && !(await page.isVisible('#mode')), 'highlight button turns highlight mode off');
 await dragPath(200, 600, 200, 300);
-check((await stored())[0].length === 2, 'no marking outside mark mode');
+check((await stored())[0].length === 2, 'no marking outside highlight mode');
 
 // Reload: markings come back from storage.
 await page.reload();
@@ -155,60 +159,114 @@ await page.waitForFunction(() => document.querySelectorAll('.page')[1].querySele
 await sleep(300);
 const r1 = await spanBox(1, 'line 1:');
 check(r1 && r1.h > r1.w, 'rotated page text runs vertically', JSON.stringify(r1));
-await doubleTap(200, 200);
+await press('#btn-mark');
 // Rotated 90° clockwise: text reads top to bottom.
 await dragPath(r1.x + r1.w / 2, r1.y + 2, r1.x + r1.w / 2, r1.y + r1.h / 3);
 boxes = await markBoxes(1);
 check(boxes.length === 1 && near(boxes[0].x, r1.x, 3) && near(boxes[0].w, r1.w, 3), 'mark on rotated page covers the text', JSON.stringify({ boxes, r1 }));
 await page.screenshot({ path: join(shots, '3-rotated.png') });
+await press('#btn-mark');
 
-// Triple tap opens the menu (and leaves mark mode as it was); tapping beside it closes it.
-await doubleTap(200, 200);
-check(!(await page.isVisible('#mode')), 'mark mode off again');
-await multiTap(3, 200, 400);
-check(await page.isVisible('#menu'), 'triple tap opens the menu');
-check(!(await page.isVisible('#mode')), 'triple tap does not toggle mark mode');
-await page.screenshot({ path: join(shots, '4-menu.png') });
-await tap(20, 20);
+// Settings button: popover above the buttons; a tap beside it only closes it.
+await press('#btn-settings');
+check(await page.isVisible('#settings'), 'settings button opens the settings');
+const sb = await page.locator('#settings').boundingBox();
+check(sb.y + sb.height <= ctl.y && near(sb.x + sb.width, 390 - 8, 1), 'settings sit above the buttons', JSON.stringify(sb));
+await page.screenshot({ path: join(shots, '4-settings.png') });
+const scrollBefore = await page.evaluate(() => scrollY);
+await tap(100, 300);
 await sleep(100);
-check(!(await page.isVisible('#menu')), 'tap beside the menu closes it');
+check(!(await page.isVisible('#settings')), 'tap beside the settings closes them');
+check((await page.evaluate(() => scrollY)) === scrollBefore, 'that tap does nothing else');
 
-// Menu → Reset markings clears everything (dialog accepted).
-await multiTap(3, 200, 400);
-await page.click('#menu [data-action=reset]');
-check(!(await page.isVisible('#menu')), 'menu closes after reset');
-check((await stored()).every((m) => m.length === 0), 'reset clears saved markings');
-check((await page.locator('.marks > div').count()) === 0, 'reset clears drawn markings');
+// Settings → Clear all removes everything (dialog accepted).
+await press('#btn-settings');
+await press('#settings [data-action=clear]');
+check(!(await page.isVisible('#settings')), 'settings close after clear all');
+check((await stored()).every((m) => m.length === 0), 'clear all empties saved markings');
+check((await page.locator('.marks > div').count()) === 0, 'clear all empties drawn markings');
 
-// Undo reverts the reset, then the marking before it; the menu stays open and Undo greys out when nothing is left.
+// Undo reverts the clear, then the marking before it; settings stay open and Undo greys out when nothing is left.
 const markCount = async () => (await stored())[0].length;
-await multiTap(3, 200, 400);
-await page.click('#menu [data-action=undo]');
-check((await markCount()) === 3 && (await page.locator('.marks > div').count()) === 5, 'undo restores the reset markings');
-check(await page.isVisible('#menu'), 'menu stays open after undo');
-await page.click('#menu [data-action=undo]');
+await press('#btn-settings');
+await press('#settings [data-action=undo]');
+check((await markCount()) === 3 && (await page.locator('.marks > div').count()) === 5, 'undo restores the cleared markings');
+check(await page.isVisible('#settings'), 'settings stay open after undo');
+await press('#settings [data-action=undo]');
 check((await markCount()) === 2, 'second undo removes the last marking');
-check(await page.isDisabled('#menu [data-action=undo]'), 'undo disabled when nothing is left');
-await page.screenshot({ path: join(shots, '5-undo.png') });
+check(await page.isDisabled('#settings [data-action=undo]'), 'undo disabled when nothing is left');
+await tap(100, 300);
 
-// Dark mode from the menu: pages inverted, remembered across reloads, switched back the same way.
+// Comment button: drag over text → editor; Save keeps the passage (blue, with a dot) and the text.
+await page.evaluate(() => scrollTo(0, 0));
+await sleep(300);
+await press('#btn-comment');
+check((await pressed('#btn-comment')) === 'true' && (await pressed('#btn-mark')) === 'false'
+  && (await page.getAttribute('#mode', 'class')) === 'comment', 'comment button turns comment mode on (and highlight off)');
+const l7 = await spanBox(0, 'line 7:');
+await dragPath(l7.x + 2, l7.y + l7.h / 2, l7.x + l7.w * 0.6, l7.y + l7.h / 2);
+check(await page.isVisible('#note') && (await page.evaluate(() => document.activeElement === document.querySelector('#note textarea'))),
+  'dragging in comment mode opens the editor, ready to type');
+check(!(await page.isVisible('#note [data-note=delete]')), 'no delete for a new comment');
+await page.fill('#note textarea', 'Check this claim');
+await page.screenshot({ path: join(shots, '5-comment-edit.png') });
+await press('#note [data-note=save]');
+saved = await stored();
+const comment = saved[0].find((m) => m.c != null);
+check(!(await page.isVisible('#note')) && comment?.c === 'Check this claim' && comment.r.length === 1, 'comment saved with its text', JSON.stringify(comment));
+check((await page.locator('.page >> nth=0').locator('.marks > div.c').count()) === 1 && (await page.locator('.marks > .dot').count()) === 1,
+  'commented passage drawn blue with a dot');
+await page.screenshot({ path: join(shots, '6-comment.png') });
+
+// A new comment that is cancelled leaves nothing behind.
+const l9 = await spanBox(0, 'line 9:');
+await dragPath(l9.x + 2, l9.y + l9.h / 2, l9.x + l9.w / 2, l9.y + l9.h / 2);
+await press('#note [data-note=cancel]');
+check((await markCount()) === 3 && (await page.locator('.marks > div.c').count()) === 1, 'cancelled comment leaves nothing');
+
+// Tap a commented passage (any mode) → editor with its text; edit, then delete.
+await press('#btn-comment');
+await tap(l7.x + 30, l7.y + l7.h / 2);
+check(await page.isVisible('#note') && (await page.inputValue('#note textarea')) === 'Check this claim', 'tapping a comment opens it');
+check(await page.isVisible('#note [data-note=delete]'), 'an existing comment can be deleted');
+await page.fill('#note textarea', 'Edited');
+await press('#note [data-note=save]');
+check((await stored())[0].find((m) => m.c != null)?.c === 'Edited', 'comment edited');
+await tap(l7.x + 30, l7.y + l7.h / 2);
+await press('#note [data-note=delete]');
+check((await markCount()) === 2 && (await page.locator('.marks > .dot').count()) === 0, 'comment deleted');
+
+// Night mode from the settings: a switch, stays open, pages inverted, remembered across reloads.
 const isDark = () => page.evaluate(() => document.documentElement.classList.contains('dark'));
-await page.click('#menu [data-action=theme]');
-check(!(await page.isVisible('#menu')), 'menu closes after switching to dark mode');
-check(await isDark(), 'dark mode on');
-check((await page.evaluate(() => getComputedStyle(document.querySelector('.page')).filter)).includes('invert'), 'pages inverted in dark mode');
+await press('#btn-settings');
+await press('#settings [data-action=night]');
+check(await isDark() && (await pressed('#settings [data-action=night]')) === 'true', 'night mode on');
+check(await page.isVisible('#settings'), 'settings stay open to show the switch');
+check((await page.evaluate(() => getComputedStyle(document.querySelector('.page')).filter)).includes('invert'), 'pages inverted in night mode');
+await page.screenshot({ path: join(shots, '7-night-settings.png') });
 await page.reload();
 await page.waitForSelector('.page canvas');
 await sleep(300);
-check(await isDark(), 'dark mode remembered after reload');
+check(await isDark(), 'night mode remembered after reload');
 await page.evaluate(() => scrollTo(0, 0));
 await sleep(300);
-await page.screenshot({ path: join(shots, '6-dark.png') });
-await multiTap(3, 200, 400);
-check((await page.textContent('#menu [data-action=theme]')) === 'Light mode', 'menu offers light mode while dark');
-await page.screenshot({ path: join(shots, '7-dark-menu.png') });
-await page.click('#menu [data-action=theme]');
-check(!(await isDark()), 'light mode back');
+await page.screenshot({ path: join(shots, '8-night.png') });
+await press('#btn-settings');
+await press('#settings [data-action=night]');
+check(!(await isDark()), 'night mode off');
+await tap(100, 300);
+
+// Pinch zoom: the buttons stay in the lower right corner of the screen at the same size.
+await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2.5 }); // a pinch zoom (synthetic pinches don't zoom headless)
+await sleep(500);
+const pin = await page.evaluate(() => {
+  const vv = visualViewport;
+  const r = document.getElementById('btn-comment').getBoundingClientRect();
+  // screen px = (layout px - visual viewport offset) * scale
+  return { scale: vv.scale, right: (r.right - vv.offsetLeft) * vv.scale, bottom: (r.bottom - vv.offsetTop) * vv.scale, w: r.width * vv.scale };
+});
+check(pin.scale > 1.5 && near(pin.right, 390 - 8, 2) && near(pin.bottom, 844 - 8, 2) && near(pin.w, 30, 1), 'buttons stay put while zoomed', JSON.stringify(pin));
+await page.screenshot({ path: join(shots, '9-zoomed.png') });
 
 check(errors.length === 0, 'no page errors', errors.join(' | '));
 await browser.close();

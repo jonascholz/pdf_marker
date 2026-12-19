@@ -1,29 +1,37 @@
 // PDF viewer: all pages stacked at full width, pdf.js canvas + text layer per page.
-// Double tap toggles mark mode, triple tap opens the menu; in mark mode, dragging over text marks it like a highlighter.
+// Buttons in the lower right: settings, highlight mode, comment mode. In highlight mode, dragging over text marks it;
+// in comment mode, dragging over text marks it and asks for a comment (tap a commented passage to read or edit it).
 // Markings are rects in fractions of the page box, saved per document (keyed by a hash of the PDF bytes).
 import * as pdfjs from './pdfjs/pdf.min.mjs';
 
 const lib = new URL('pdfjs/', import.meta.url).href;
 pdfjs.GlobalWorkerOptions.workerSrc = lib + 'pdf.worker.min.mjs';
 
-// The app provides the Android bridge (storage; the mark-mode line is a native view pinned to the screen's top edge).
+// The app provides the Android bridge (storage; the mode line is a native view pinned to the screen's top edge).
 // In a desktop browser (for testing) localStorage and #mode stand in.
 const app = window.Android ?? {
   load: (k) => localStorage.getItem(k) ?? '[]',
   save: (k, v) => localStorage.setItem(k, v),
-  setMarking: (on) => { document.getElementById('mode').hidden = !on; },
+  setMode: (m) => {
+    const line = document.getElementById('mode');
+    line.hidden = !m;
+    line.className = m;
+  },
 };
 
 const $ = (id) => document.getElementById(id);
 const pagesEl = $('pages');
-const menuEl = $('menu');
+const uiEl = $('ui');
+const settingsEl = $('settings');
+const noteEl = $('note');
+const noteText = noteEl.querySelector('textarea');
 const msgEl = $('msg');
 
 const MAX_CANVAS_PIXELS = 10e6;
 const pages = []; // { i, el, page, w, marksEl, canvas, task, want, tl, tlDiv, textReady, near }
 let docKey = '';
-let marks = []; // [{ p: page index, r: [[x, y, w, h], ...] }]
-let marking = false;
+let marks = []; // [{ p: page index, r: [[x, y, w, h], ...], c?: comment text }]
+let mode = ''; // '' (reading) | 'mark' | 'comment'
 
 // Called by the app with the camera cutout's safe insets (CSS px).
 window.setInsets = (t, r, b, l) => {
@@ -219,9 +227,22 @@ function rectDiv([x, y, w, h]) {
   return d;
 }
 
-function drawMarks(p, preview = []) {
-  const rects = marks.filter((m) => m.p === p.i).flatMap((m) => m.r).concat(preview);
-  p.marksEl.replaceChildren(...rects.map(rectDiv));
+// preview: a mark being dragged or written ({ r, c? }).
+function drawMarks(p, preview = null) {
+  const shown = marks.filter((m) => m.p === p.i);
+  if (preview) shown.push(preview);
+  p.marksEl.replaceChildren(...shown.flatMap((m) => {
+    const divs = m.r.map(rectDiv);
+    if (m.c != null) {
+      divs.forEach((d) => d.classList.add('c'));
+      const [x, y, w] = m.r[m.r.length - 1];
+      const dot = document.createElement('div'); // marks a commented passage
+      dot.className = 'dot';
+      dot.style.cssText = `left:${(x + w) * 100}%;top:${y * 100}%`;
+      divs.push(dot);
+    }
+    return divs;
+  }));
 }
 
 // Text spans of a page with their screen boxes (valid until the page scrolls or zooms).
@@ -320,82 +341,139 @@ function mergeLines(rects) {
   return out;
 }
 
-// ---- Menu (triple tap) ----
+// ---- Controls: settings, highlight and comment buttons ----
 
-// Each returns true to keep the menu open.
-const menuActions = {
+function setMode(next) {
+  mode = next;
+  app.setMode(next);
+  $('btn-mark').setAttribute('aria-pressed', String(next === 'mark'));
+  $('btn-comment').setAttribute('aria-pressed', String(next === 'comment'));
+  document.body.classList.toggle('marking', !!next);
+  getSelection()?.removeAllRanges();
+}
+
+$('btn-mark').addEventListener('click', () => {
+  settingsEl.hidden = true;
+  setMode(mode === 'mark' ? '' : 'mark');
+});
+$('btn-comment').addEventListener('click', () => {
+  settingsEl.hidden = true;
+  setMode(mode === 'comment' ? '' : 'comment');
+});
+$('btn-settings').addEventListener('click', () => {
+  settingsEl.querySelector('[data-action=undo]').disabled = !undoStack.length;
+  settingsEl.hidden = !settingsEl.hidden;
+});
+
+// Each returns true to keep the settings open.
+const settingsActions = {
   undo() {
     if (!undoStack.length) return false;
     marks = undoStack.pop();
     app.save(docKey, JSON.stringify(marks));
     pages.forEach((p) => drawMarks(p));
-    updateMenu();
-    return true; // stays open for undoing several steps
+    settingsEl.querySelector('[data-action=undo]').disabled = !undoStack.length;
+    return true; // for undoing several steps
   },
-  reset() {
-    if (marks.length && confirm('Remove all markings in this document?')) setMarks([]);
+  clear() {
+    if (marks.length && confirm('Remove all highlights and comments in this document?')) setMarks([]);
     return false;
   },
-  theme() {
+  night() {
     const dark = !document.documentElement.classList.contains('dark');
-    setDark(dark);
-    app.save(DARK_KEY, dark ? '1' : '0');
-    return false;
+    setNight(dark);
+    app.save(NIGHT_KEY, dark ? '1' : '0');
+    return true; // the switch shows the new state
   },
 };
 
-// Dark mode: one setting for all documents.
-const DARK_KEY = 'settings:dark';
-
-function setDark(dark) {
-  document.documentElement.classList.toggle('dark', dark);
-  menuEl.querySelector('[data-action=theme]').textContent = dark ? 'Light mode' : 'Dark mode';
-}
-
-setDark(app.load(DARK_KEY) === '1');
-
-function openMenu() {
-  updateMenu();
-  menuEl.hidden = false;
-}
-
-function updateMenu() {
-  menuEl.querySelector('[data-action=undo]').disabled = !undoStack.length;
-}
-
-menuEl.addEventListener('click', (e) => {
+settingsEl.addEventListener('click', (e) => {
   const action = e.target.closest('[data-action]')?.dataset.action;
-  const keepOpen = action ? menuActions[action]() : e.target !== menuEl; // a tap beside the menu closes it
-  if (!keepOpen) menuEl.hidden = true;
+  if (action && !settingsActions[action]()) settingsEl.hidden = true;
 });
 
-// ---- Touch: double tap toggles mark mode, triple tap opens the menu; in mark mode a drag that starts on text marks it ----
+// Night mode: one setting for all documents.
+const NIGHT_KEY = 'settings:dark';
 
-function setMarking(on) {
-  marking = on;
-  app.setMarking(on);
-  document.body.classList.toggle('marking', on);
-  getSelection()?.removeAllRanges();
+function setNight(dark) {
+  document.documentElement.classList.toggle('dark', dark);
+  settingsEl.querySelector('[data-action=night]').setAttribute('aria-pressed', String(dark));
 }
 
+setNight(app.load(NIGHT_KEY) === '1');
+
+// ---- Comments ----
+
+let noteFor = null; // { i } an existing comment (index in marks) | { p, r } a new one
+
+function openNote(target) {
+  noteFor = target;
+  const existing = target.i != null;
+  noteText.value = existing ? marks[target.i].c : '';
+  noteEl.querySelector('[data-note=delete]').hidden = !existing;
+  noteEl.hidden = false;
+  if (!existing) noteText.focus();
+}
+
+function closeNote() {
+  if (noteFor?.p != null) drawMarks(pages[noteFor.p]); // redraw without the preview of a new comment
+  noteFor = null;
+  noteText.blur();
+  noteEl.hidden = true;
+}
+
+noteEl.addEventListener('click', (e) => {
+  const act = e.target.closest('[data-note]')?.dataset.note;
+  if (!act || !noteFor) return;
+  const text = noteText.value.trim();
+  const { i } = noteFor;
+  if (act === 'save' && i == null && text) {
+    setMarks([...marks, { p: noteFor.p, r: noteFor.r, c: text }]);
+  } else if ((act === 'save' && i != null && !text) || act === 'delete') {
+    setMarks(marks.filter((_, k) => k !== i));
+  } else if (act === 'save' && i != null && text !== marks[i].c) {
+    setMarks(marks.map((m, k) => (k === i ? { ...m, c: text } : m)));
+  }
+  closeNote(); // an empty new comment is dropped with its preview
+});
+
+// The comment under (x, y), as an index in marks, or -1.
+function commentAt(x, y) {
+  const el = document.elementFromPoint(x, y)?.closest('.page');
+  if (!el) return -1;
+  const box = el.getBoundingClientRect();
+  const fx = (x - box.left) / box.width;
+  const fy = (y - box.top) / box.height;
+  const px = 6 / box.width;
+  const py = 6 / box.height;
+  for (let k = marks.length - 1; k >= 0; k--) {
+    const m = marks[k];
+    if (m.c == null || m.p !== Number(el.dataset.i)) continue;
+    if (m.r.some(([rx, ry, rw, rh]) => fx >= rx - px && fx <= rx + rw + px && fy >= ry - py && fy <= ry + rh + py)) return k;
+  }
+  return -1;
+}
+
+// ---- Touch: in highlight or comment mode a drag that starts on text marks it; a tap on a comment opens it ----
+
 let touch = null; // current single-finger touch
-let taps = null; // { n, x, y, time } of the last tap in a series
-let tapTimer = 0;
-let drag = null; // { p, boxes, a, b, started }
+let drag = null; // { p, boxes, a, b, started, kind }
 
 document.addEventListener('touchstart', (e) => {
+  touch = null;
   if (e.touches.length !== 1) {
-    touch = null;
     endDrag(false);
     return;
   }
-  const t = e.touches[0];
-  if (!menuEl.hidden) {
-    touch = null; // the menu handles its own taps
+  if (e.target.closest?.('#controls, #settings, #note')) return; // they handle their own taps
+  if (!settingsEl.hidden) {
+    settingsEl.hidden = true; // a tap beside the settings only closes them
+    e.preventDefault();
     return;
   }
+  const t = e.touches[0];
   touch = { x: t.clientX, y: t.clientY, time: e.timeStamp, moved: false };
-  if (!marking) return;
+  if (!mode || !noteEl.hidden) return;
   const el = document.elementFromPoint(t.clientX, t.clientY)?.closest('.page');
   const p = el && pages[el.dataset.i];
   if (!p) return;
@@ -403,7 +481,7 @@ document.addEventListener('touchstart', (e) => {
   const a = charAt(boxes, t.clientX, t.clientY, true, p.vertical);
   if (!a) return; // not on text: scroll as usual
   e.preventDefault(); // no scrolling, no native selection
-  drag = { p, boxes, a, b: a, started: false };
+  drag = { p, boxes, a, b: a, started: false, kind: mode };
 }, { passive: false });
 
 document.addEventListener('touchmove', (e) => {
@@ -414,32 +492,17 @@ document.addEventListener('touchmove', (e) => {
   if (!touch?.moved && !drag.started) return;
   drag.started = true;
   drag.b = charAt(drag.boxes, t.clientX, t.clientY, false, drag.p.vertical) ?? drag.b;
-  drawMarks(drag.p, markRects(drag.p, drag.a, drag.b));
+  drawMarks(drag.p, { r: markRects(drag.p, drag.a, drag.b), c: drag.kind === 'comment' ? '' : undefined });
 }, { passive: false });
 
 document.addEventListener('touchend', (e) => {
+  const dragged = drag?.started;
   endDrag(true);
-  if (e.touches.length || !touch) {
-    touch = null;
-    return;
-  }
-  const isTap = !touch.moved && e.timeStamp - touch.time < 300;
-  clearTimeout(tapTimer);
-  if (!isTap) {
-    taps = null;
-  } else {
-    const series = taps && e.timeStamp - taps.time < 350 && Math.hypot(touch.x - taps.x, touch.y - taps.y) < 40;
-    taps = { n: series ? taps.n + 1 : 1, x: touch.x, y: touch.y, time: e.timeStamp };
-    if (taps.n >= 3) {
-      taps = null;
-      openMenu();
-      e.preventDefault(); // else this tap's click lands on the menu backdrop and closes it
-    } else if (taps.n === 2) {
-      // Wait whether a third tap follows.
-      tapTimer = setTimeout(() => {
-        taps = null;
-        setMarking(!marking);
-      }, 350);
+  if (!e.touches.length && touch && !dragged && !touch.moved && e.timeStamp - touch.time < 300 && noteEl.hidden) {
+    const k = commentAt(touch.x, touch.y);
+    if (k >= 0) {
+      openNote({ i: k });
+      e.preventDefault();
     }
   }
   touch = null;
@@ -448,22 +511,37 @@ document.addEventListener('touchend', (e) => {
 document.addEventListener('touchcancel', () => {
   endDrag(false);
   touch = null;
-  taps = null;
-  clearTimeout(tapTimer);
 });
 
 function endDrag(commit) {
   if (!drag) return;
-  const { p, a, b, started } = drag;
+  const { p, a, b, started, kind } = drag;
   drag = null;
-  if (commit && started) {
-    const r = markRects(p, a, b);
-    if (r.length) {
-      setMarks([...marks, { p: p.i, r }]);
-    }
+  const r = commit && started ? markRects(p, a, b) : [];
+  if (r.length && kind === 'comment') {
+    drawMarks(p, { r, c: '' }); // stays shown while the comment is written
+    openNote({ p: p.i, r });
+    return;
   }
-  drawMarks(p);
+  if (r.length) setMarks([...marks, { p: p.i, r }]);
+  else drawMarks(p);
 }
+
+// ---- Controls stay on screen while pinch-zoomed ----
+// Fixed elements stick to the layout viewport, which a pinch zoom enlarges; this layer is kept on the visual one at a constant size.
+
+function pinUi() {
+  const vv = window.visualViewport;
+  if (!vv) return;
+  const s = vv.scale;
+  uiEl.style.width = `${vv.width * s}px`;
+  uiEl.style.height = `${vv.height * s}px`;
+  uiEl.style.transform = `translate(${vv.offsetLeft}px, ${vv.offsetTop}px) scale(${1 / s})`;
+}
+window.visualViewport?.addEventListener('resize', pinUi);
+window.visualViewport?.addEventListener('scroll', pinUi);
+addEventListener('resize', pinUi);
+pinUi();
 
 // ---- Resize (rotation) and pinch zoom ----
 
