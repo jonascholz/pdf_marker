@@ -47,6 +47,7 @@ body {
   gap: 10px;
 }
 #controls[hidden] { display: none; }
+.row #controls { flex-direction: row; }
 #controls button {
   width: 44px; height: 44px;
   padding: 11px;
@@ -72,6 +73,7 @@ body {
   background: #fff;
   box-shadow: 0 4px 16px rgb(0 0 0 / 0.3);
 }
+.row #settings { bottom: calc(var(--cut-bottom) + 12px + 44px + 10px); }
 #settings button {
   display: flex;
   align-items: center;

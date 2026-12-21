@@ -398,12 +398,8 @@ const settingsActions = {
     exportPdf().catch((e) => alert('Export failed: ' + (e?.message ?? e)));
     return false;
   },
-  night() {
-    const dark = !document.documentElement.classList.contains('dark');
-    setNight(dark);
-    app.save(NIGHT_KEY, dark ? '1' : '0');
-    return true; // the switch shows the new state
-  },
+  night: () => flipSwitch('night'),
+  row: () => flipSwitch('row'),
 };
 
 settingsEl.addEventListener('click', (e) => {
@@ -411,15 +407,25 @@ settingsEl.addEventListener('click', (e) => {
   if (action && !settingsActions[action]()) settingsEl.hidden = true;
 });
 
-// Night mode: one setting for all documents.
-const NIGHT_KEY = 'settings:dark';
+// Switches in the settings, each one setting for all documents: a class on <html>, saved under a key.
+const SWITCHES = {
+  night: { cls: 'dark', key: 'settings:dark' }, // night mode: pages inverted
+  row: { cls: 'row', key: 'settings:row' }, // the buttons side by side instead of stacked
+};
 
-function setNight(dark) {
-  document.documentElement.classList.toggle('dark', dark);
-  settingsEl.querySelector('[data-action=night]').setAttribute('aria-pressed', String(dark));
+function setSwitch(name, on) {
+  document.documentElement.classList.toggle(SWITCHES[name].cls, on);
+  settingsEl.querySelector(`[data-action=${name}]`).setAttribute('aria-pressed', String(on));
 }
 
-setNight(app.load(NIGHT_KEY) === '1');
+function flipSwitch(name) {
+  const on = !document.documentElement.classList.contains(SWITCHES[name].cls);
+  setSwitch(name, on);
+  app.save(SWITCHES[name].key, on ? '1' : '0');
+  return true; // the settings stay open: the switch shows the new state
+}
+
+for (const name in SWITCHES) setSwitch(name, app.load(SWITCHES[name].key) === '1');
 
 // ---- Export: a copy of the PDF with the highlights and comments as standard PDF annotations ----
 // pdf.js writes them (incremental update of the original bytes) from "new annotation" entries in its annotation storage.

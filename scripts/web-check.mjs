@@ -307,6 +307,26 @@ await press('#settings [data-action=night]');
 check(!(await isDark()), 'night mode off');
 await tap(100, 300);
 
+// Settings → Buttons in a row: side by side, settings still right above them, remembered; off stacks them again.
+await press('#btn-settings');
+await press('#settings [data-action=row]');
+let row = await page.locator('#controls').boundingBox();
+let pop = await page.locator('#settings').boundingBox();
+check(row.height === 44 && row.width > 3 * 44 && near(row.x + row.width, 390 - 12, 1) && near(row.y + row.height, 844 - 12, 1),
+  'buttons in a row', JSON.stringify(row));
+check(await page.isVisible('#settings') && pop.y + pop.height <= row.y && row.y - (pop.y + pop.height) < 20, 'settings right above the row', JSON.stringify(pop));
+await page.screenshot({ path: join(shots, '8b-row.png') });
+await page.reload();
+await page.waitForSelector('.page canvas');
+await sleep(300);
+row = await page.locator('#controls').boundingBox();
+check(row.height === 44 && (await pressed('#settings [data-action=row]')) === 'true', 'row remembered after reload');
+await press('#btn-settings');
+await press('#settings [data-action=row]');
+row = await page.locator('#controls').boundingBox();
+check(row.width === 44 && row.height > 3 * 44, 'stacked again');
+await tap(100, 300);
+
 // Pinch zoom: the buttons stay in the lower right corner of the screen at the same size.
 await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2.5 }); // a pinch zoom (synthetic pinches don't zoom headless)
 await sleep(500);
