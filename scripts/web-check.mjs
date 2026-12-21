@@ -99,12 +99,12 @@ await page.screenshot({ path: join(shots, '1-open.png') });
 const line1 = await spanBox(0, 'line 1:');
 check(line1 && near(line1.x, (60 * 390) / 595, 3), 'text layer aligned with the page', JSON.stringify(line1));
 
-// Controls: three small buttons side by side in the lower right corner; a tap on the page hides and shows them.
+// Controls: three buttons stacked in the lower right corner; a tap on the page hides and shows them.
 const ctl = await page.locator('#controls').boundingBox();
 const btn = await page.locator('#btn-settings').boundingBox();
-check(near(ctl.x + ctl.width, 390 - 8, 1) && near(ctl.y + ctl.height, 844 - 8, 1) && btn.width === 30 && btn.height === 30,
-  'small buttons in the lower right', JSON.stringify({ ctl, btn }));
-check(ctl.height === 30 && ctl.width > 90, 'buttons side by side', JSON.stringify(ctl));
+check(near(ctl.x + ctl.width, 390 - 12, 1) && near(ctl.y + ctl.height, 844 - 12, 1) && btn.width === 44 && btn.height === 44,
+  'buttons in the lower right', JSON.stringify({ ctl, btn }));
+check(ctl.width === 44 && ctl.height > 3 * 44, 'buttons stacked', JSON.stringify(ctl));
 await tap(200, 400);
 check(!(await page.isVisible('#controls')), 'a tap hides the buttons');
 await tap(200, 400);
@@ -177,7 +177,7 @@ await press('#btn-mark');
 await press('#btn-settings');
 check(await page.isVisible('#settings'), 'settings button opens the settings');
 const sb = await page.locator('#settings').boundingBox();
-check(sb.y + sb.height <= ctl.y && near(sb.x + sb.width, 390 - 8, 1), 'settings sit above the buttons', JSON.stringify(sb));
+check(sb.y + sb.height <= ctl.y && near(sb.x + sb.width, 390 - 12, 1), 'settings sit above the buttons', JSON.stringify(sb));
 await page.screenshot({ path: join(shots, '4-settings.png') });
 const scrollBefore = await page.evaluate(() => scrollY);
 await tap(100, 300);
@@ -316,7 +316,7 @@ const pin = await page.evaluate(() => {
   // screen px = (layout px - visual viewport offset) * scale
   return { scale: vv.scale, right: (r.right - vv.offsetLeft) * vv.scale, bottom: (r.bottom - vv.offsetTop) * vv.scale, w: r.width * vv.scale };
 });
-check(pin.scale > 1.5 && near(pin.right, 390 - 8, 2) && near(pin.bottom, 844 - 8, 2) && near(pin.w, 30, 1), 'buttons stay put while zoomed', JSON.stringify(pin));
+check(pin.scale > 1.5 && near(pin.right, 390 - 12, 2) && near(pin.bottom, 844 - 12, 2) && near(pin.w, 44, 1), 'buttons stay put while zoomed', JSON.stringify(pin));
 await page.screenshot({ path: join(shots, '9-zoomed.png') });
 
 check(errors.length === 0, 'no page errors', errors.join(' | '));

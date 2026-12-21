@@ -37,32 +37,35 @@ body {
 #ui [hidden] { display: none; }
 #ui button { font: inherit; -webkit-tap-highlight-color: transparent; }
 
-/* Small, unobtrusive buttons in the lower right. */
+/* Buttons in the lower right, stacked (a tap on the page hides them). Active mode: a white ring. */
 #controls {
   position: absolute;
-  right: calc(var(--cut-right) + 8px);
-  bottom: calc(var(--cut-bottom) + 8px);
+  right: calc(var(--cut-right) + 12px);
+  bottom: calc(var(--cut-bottom) + 12px);
   display: flex;
-  gap: 6px;
+  flex-direction: column;
+  gap: 10px;
 }
 #controls[hidden] { display: none; }
 #controls button {
-  width: 30px; height: 30px;
-  padding: 6px;
+  width: 44px; height: 44px;
+  padding: 11px;
   border: 0;
   border-radius: 50%;
-  background: rgb(40 40 40 / 0.35);
-  color: rgb(255 255 255 / 0.9);
+  background: #6b6b6b;
+  color: #fff;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.35);
 }
-#controls svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-#btn-mark[aria-pressed="true"] { background: var(--mark-line); color: #222; }
-#btn-comment[aria-pressed="true"] { background: var(--comment-line); color: #fff; }
+#controls svg { display: block; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+#controls #btn-mark { background: var(--mark-line); }
+#controls #btn-comment { background: var(--comment-line); }
+#controls button[aria-pressed="true"] { box-shadow: 0 0 0 3px #fff, 0 2px 8px 3px rgb(0 0 0 / 0.4); }
 
 /* Settings: a small popover above the buttons. */
 #settings {
   position: absolute;
-  right: calc(var(--cut-right) + 8px);
-  bottom: calc(var(--cut-bottom) + 8px + 30px + 8px);
+  right: calc(var(--cut-right) + 12px);
+  bottom: calc(var(--cut-bottom) + 12px + 3 * 44px + 2 * 10px + 10px);
   min-width: 170px;
   padding: 4px 0;
   border-radius: 10px;
@@ -120,7 +123,6 @@ body {
 .dark body { background: #000; } /* pages are #1a1a1a: the gaps stay visible */
 .dark .page { filter: invert(0.9) hue-rotate(180deg); }
 .dark #settings, .dark #note { background: #2c2c2c; }
-.dark #controls button:not([aria-pressed="true"]) { background: rgb(255 255 255 / 0.14); }
 .dark #settings button, .dark #note .row button { color: #e6e6e6; }
 .dark #settings button:active { background: #3a3a3a; }
 .dark #settings button:disabled { color: #777; }
