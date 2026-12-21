@@ -6,4 +6,5 @@ local.properties
 .idea/
 app/src/main/assets/pdfjs/
 *.keystore
+!app/dev.keystore
 *.jks

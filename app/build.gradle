@@ -17,15 +17,13 @@ android {
         resValue "string", "app_name", "PDF Reader"
     }
     signingConfigs {
-        // The development key from the DEBUG_KEYSTORE_BASE64 secret: signs CI builds while there is no release key.
+        // The development key, committed on purpose: signs local and CI builds while there is no release key,
+        // so every build installs over the previous one. It is public: it identifies this repo's builds, not a person.
         debug {
-            def keystore = System.getenv("DEBUG_KEYSTORE")
-            if (keystore) {
-                storeFile file(keystore)
-                storePassword 'android'
-                keyAlias 'androiddebugkey'
-                keyPassword 'android'
-            }
+            storeFile file("dev.keystore")
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
         }
         // Release key: only in CI, from the RELEASE_KEYSTORE_* secrets. Without it the release APK is unsigned.
         release {
@@ -41,7 +39,7 @@ android {
     buildTypes {
         release {
             if (System.getenv("RELEASE_KEYSTORE")) signingConfig signingConfigs.release
-            else if (System.getenv("DEBUG_KEYSTORE")) signingConfig signingConfigs.debug
+            else signingConfig signingConfigs.debug
         }
     }
     buildFeatures {
