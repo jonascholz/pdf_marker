@@ -1,5 +1,5 @@
 // PDF viewer: all pages stacked at full width, pdf.js canvas + text layer per page.
-// Buttons in the lower right: settings, highlight mode, comment mode. In highlight mode, dragging over text marks it;
+// Buttons in the lower right (a tap shows or hides them): settings, highlight mode, comment mode. In highlight mode, dragging over text marks it;
 // in comment mode, dragging over text marks it and asks for a comment (tap a commented passage to read or edit it).
 // Markings are rects in fractions of the page box, saved per document (keyed by a hash of the PDF bytes).
 import * as pdfjs from './pdfjs/pdf.min.mjs';
@@ -545,7 +545,8 @@ function commentAt(x, y) {
   return -1;
 }
 
-// ---- Touch: in highlight or comment mode a drag that starts on text marks it; a tap on a comment opens it ----
+// ---- Touch: in highlight or comment mode a drag that starts on text marks it; a tap on a comment opens it,
+// any other tap shows or hides the buttons ----
 
 let touch = null; // current single-finger touch
 let drag = null; // { p, boxes, a, b, started, kind }
@@ -591,10 +592,9 @@ document.addEventListener('touchend', (e) => {
   endDrag(true);
   if (!e.touches.length && touch && !dragged && !touch.moved && e.timeStamp - touch.time < 300 && noteEl.hidden) {
     const k = commentAt(touch.x, touch.y);
-    if (k >= 0) {
-      openNote({ i: k });
-      e.preventDefault();
-    }
+    if (k >= 0) openNote({ i: k });
+    else $('controls').hidden = !$('controls').hidden;
+    e.preventDefault(); // no click: a tap does just this
   }
   touch = null;
 }, { passive: false });

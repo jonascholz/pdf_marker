@@ -43,9 +43,9 @@ body {
   right: calc(var(--cut-right) + 8px);
   bottom: calc(var(--cut-bottom) + 8px);
   display: flex;
-  flex-direction: column;
   gap: 6px;
 }
+#controls[hidden] { display: none; }
 #controls button {
   width: 30px; height: 30px;
   padding: 6px;
@@ -62,7 +62,7 @@ body {
 #settings {
   position: absolute;
   right: calc(var(--cut-right) + 8px);
-  bottom: calc(var(--cut-bottom) + 8px + 3 * 30px + 2 * 6px + 8px);
+  bottom: calc(var(--cut-bottom) + 8px + 30px + 8px);
   min-width: 170px;
   padding: 4px 0;
   border-radius: 10px;

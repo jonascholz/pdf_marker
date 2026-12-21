@@ -99,11 +99,16 @@ await page.screenshot({ path: join(shots, '1-open.png') });
 const line1 = await spanBox(0, 'line 1:');
 check(line1 && near(line1.x, (60 * 390) / 595, 3), 'text layer aligned with the page', JSON.stringify(line1));
 
-// Controls: three small buttons stacked in the lower right corner.
+// Controls: three small buttons side by side in the lower right corner; a tap on the page hides and shows them.
 const ctl = await page.locator('#controls').boundingBox();
 const btn = await page.locator('#btn-settings').boundingBox();
 check(near(ctl.x + ctl.width, 390 - 8, 1) && near(ctl.y + ctl.height, 844 - 8, 1) && btn.width === 30 && btn.height === 30,
   'small buttons in the lower right', JSON.stringify({ ctl, btn }));
+check(ctl.height === 30 && ctl.width > 90, 'buttons side by side', JSON.stringify(ctl));
+await tap(200, 400);
+check(!(await page.isVisible('#controls')), 'a tap hides the buttons');
+await tap(200, 400);
+check(await page.isVisible('#controls'), 'another tap shows them again');
 const pressed = (id) => page.getAttribute(id, 'aria-pressed');
 
 // Highlight button: mode on, orange line along the top; a tap on text marks nothing.
@@ -112,7 +117,8 @@ check((await pressed('#btn-mark')) === 'true' && (await page.getAttribute('#mode
 const modeBox = await page.locator('#mode').boundingBox();
 check(modeBox.y === 0 && modeBox.height === 3 && modeBox.width === 390, 'mode shows a 3px line along the top', JSON.stringify(modeBox));
 await tap(line1.x + 20, line1.y + line1.h / 2);
-check((await stored()).length === 0, 'a tap on text marks nothing');
+check((await stored()).length === 0 && !(await page.isVisible('#controls')), 'a tap on text marks nothing (it hides the buttons)');
+await tap(line1.x + 20, line1.y + line1.h / 2);
 
 // Drag along line 1 from its start to the middle.
 const scroll0 = await page.evaluate(() => scrollY);
@@ -176,7 +182,7 @@ await page.screenshot({ path: join(shots, '4-settings.png') });
 const scrollBefore = await page.evaluate(() => scrollY);
 await tap(100, 300);
 await sleep(100);
-check(!(await page.isVisible('#settings')), 'tap beside the settings closes them');
+check(!(await page.isVisible('#settings')) && (await page.isVisible('#controls')), 'tap beside the settings closes them');
 check((await page.evaluate(() => scrollY)) === scrollBefore, 'that tap does nothing else');
 
 // Settings → Clear all removes everything (dialog accepted).
@@ -227,7 +233,8 @@ check((await markCount()) === 3 && (await page.locator('.marks > div.c').count()
 // Tap a commented passage (any mode) → editor with its text; edit, then delete.
 await press('#btn-comment');
 await tap(l7.x + 30, l7.y + l7.h / 2);
-check(await page.isVisible('#note') && (await page.inputValue('#note textarea')) === 'Check this claim', 'tapping a comment opens it');
+check(await page.isVisible('#note') && (await page.inputValue('#note textarea')) === 'Check this claim' && (await page.isVisible('#controls')),
+  'tapping a comment opens it (buttons stay)');
 check(await page.isVisible('#note [data-note=delete]'), 'an existing comment can be deleted');
 await page.fill('#note textarea', 'Edited');
 await press('#note [data-note=save]');

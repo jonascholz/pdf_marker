@@ -5,7 +5,7 @@ A barebones Android PDF reader with a highlighter. No ads, no accounts, no track
 ## Features
 - Opens PDFs from a file manager ("Open with") or, when launched from the home screen, from the system file picker.
 - Full screen: status and navigation bars hidden (swipe from an edge shows them briefly). All pages stacked at full width; pinch to zoom.
-- Three small buttons in the lower right corner (they stay there and keep their size while zoomed):
+- Three small buttons side by side in the lower right corner (they stay there and keep their size while zoomed). A tap on the page hides or shows them:
   - **Highlight**: in highlight mode, drag over text to mark it like a highlighter (pastel orange). Drags that start off text still scroll.
   - **Comment**: in comment mode, drag over text, then type a comment; the passage turns pastel blue with a dot. Tap a commented passage (in any mode) to read, edit or delete the comment.
   - **Settings**: *Undo* (the last highlight, comment change or clear; repeatable while the document is open), *Clear all* (every highlight and comment of the document, after a confirm), *Export annotated PDF* (saves a copy of the PDF with the highlights and comments as standard PDF annotations, readable by other PDF apps; the original file is not changed), *Night mode* (inverted page colors, remembered for all documents).
