@@ -1,6 +1,7 @@
 name: Android APK
 
-# Every push and pull request: release build as a check (signed when the release key secret is available).
+# Every push and pull request: release build as a check, signed with the release key secret or, without it,
+# the development key secret (DEBUG_KEYSTORE_BASE64).
 # Push to the default branch: the signed APK replaces the rolling release "latest" (marked as the latest release).
 # Tag v1.2.3: signed APK published as release v1.2.3.
 # All of them are the same app (one ID, one key), so each installs over the other.
@@ -47,20 +48,26 @@ jobs:
       - name: Build APK
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           PUBLISH: ${{ env.IS_RELEASE == 'true' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch) }}
         run: |
           if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
+            echo "Signing with the release key"
             export RELEASE_KEYSTORE="$RUNNER_TEMP/release.jks"
             echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RELEASE_KEYSTORE"
+          elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "Signing with the development key"
+            export DEBUG_KEYSTORE="$RUNNER_TEMP/debug.keystore"
+            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$DEBUG_KEYSTORE"
           elif [ "$PUBLISH" = true ]; then
-            echo "::error::No RELEASE_KEYSTORE_BASE64 secret: refusing to publish an unsigned APK."
+            echo "::error::No RELEASE_KEYSTORE_BASE64 or DEBUG_KEYSTORE_BASE64 secret: refusing to publish an unsigned APK."
             exit 1
           fi
           if [ "$IS_RELEASE" = true ]; then export VERSION_NAME="${GITHUB_REF_NAME#v}"; fi
           ./gradlew assembleRelease --no-daemon
-          rm -f "$RUNNER_TEMP/release.jks"
+          rm -f "$RUNNER_TEMP/release.jks" "$RUNNER_TEMP/debug.keystore"
 
       - name: Name APK
         id: apk

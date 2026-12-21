@@ -24,7 +24,9 @@ One `Activity` (`app/src/main/java/.../MainActivity.java`, no library dependenci
 - `npm ci && npm run assets` copies pdf.js into the assets; `./gradlew assembleDebug` builds a debug APK (a local build can't update an installed CI build: other key) (needs JDK 17+ and the Android SDK).
 - CI (`.github/workflows/android.yml`) builds on every push and pull request. Pushes to the default branch replace the rolling release `latest` with a signed APK; a tag `v1.2.3` publishes one as release `v1.2.3` (versionName `1.2.3`). One app ID and key for all, `versionCode` = CI run number, so every build installs over the previous one.
 - Repository secrets (Settings → Secrets and variables → Actions):
-  - `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`: the release signing key (base64-encoded PKCS12 keystore; key and store share the password). Required to publish. Keep a backup: without the same key, users can't update.
+  - `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`: the release signing key (base64-encoded PKCS12 keystore; key and store share the password). Keep a backup: without the same key, users can't update.
+  - `DEBUG_KEYSTORE_BASE64`: a fixed development key (alias `androiddebugkey`, passwords `android`) that signs the builds while no release key is set. Switching keys later means uninstalling once.
+  - One of the two is required to publish.
 - Dependabot opens weekly update PRs for pdf.js, the CI actions and the Android Gradle plugin; CI validates the Gradle wrapper.
 
 ## Test
