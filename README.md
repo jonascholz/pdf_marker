@@ -13,21 +13,18 @@ A barebones Android PDF reader with a highlighter. No ads, no accounts, no track
 - Highlights, comments and the reading position are saved per document on the device (not in the PDF file; use *Export annotated PDF* for a copy that has them), keyed by a SHA-256 of the file, so the same file keeps them wherever it is opened from.
 
 ## Install
-1. On your phone, open the [latest release](../../releases/latest) and download `pdf-reader-vX.Y.Z.apk`.
+1. On your phone, open the [latest release](../../releases/latest) and download its `pdf-reader-….apk`.
 2. Open the downloaded file. Android asks once to allow installing apps from your browser or file manager ("Install unknown apps"); allow it.
-3. Updates: install the APK of a newer release over the old one; markings and reading positions are kept.
-
-The pre-release *Development build* holds the newest build of the main branch. It installs next to the released app as "PDF Reader (dev)".
+3. Updates: install a newer APK over the old one; highlights, comments and reading positions are kept.
 
 ## How it works
 One `Activity` (`app/src/main/java/.../MainActivity.java`, no library dependencies) hosting a WebView. The viewer is `app/src/main/assets/` (`index.html`, `app.js`, `app.css`) on top of [pdf.js](https://mozilla.github.io/pdf.js/) (legacy build, copied from `node_modules` into `assets/pdfjs/`, not committed). Markings are rectangles in fractions of the page, stored in SharedPreferences through a small JS bridge.
 
 ## Build
-- `npm ci && npm run assets` copies pdf.js into the assets; `./gradlew assembleDebug` builds a debug APK (needs JDK 17+ and the Android SDK).
-- CI (`.github/workflows/android.yml`) builds on every push and pull request. Pushes to the default branch update the *Development build* pre-release; a tag `v1.2.3` builds a signed release APK and publishes it as release `v1.2.3` (versionName `1.2.3`; `versionCode` = CI run number).
+- `npm ci && npm run assets` copies pdf.js into the assets; `./gradlew assembleDebug` builds a debug APK (a local build can't update an installed CI build: other key) (needs JDK 17+ and the Android SDK).
+- CI (`.github/workflows/android.yml`) builds on every push and pull request. Pushes to the default branch replace the rolling release `latest` with a signed APK; a tag `v1.2.3` publishes one as release `v1.2.3` (versionName `1.2.3`). One app ID and key for all, `versionCode` = CI run number, so every build installs over the previous one.
 - Repository secrets (Settings → Secrets and variables → Actions):
-  - `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`: the release signing key (base64-encoded PKCS12 keystore; key and store share the password). Required for tag builds. Keep a backup: without the same key, users can't update.
-  - `DEBUG_KEYSTORE_BASE64` (optional): a fixed debug key (alias `androiddebugkey`, passwords `android`) so development builds update in place.
+  - `RELEASE_KEYSTORE_BASE64`, `RELEASE_KEYSTORE_PASSWORD`, `RELEASE_KEY_ALIAS`: the release signing key (base64-encoded PKCS12 keystore; key and store share the password). Required to publish. Keep a backup: without the same key, users can't update.
 - Dependabot opens weekly update PRs for pdf.js, the CI actions and the Android Gradle plugin; CI validates the Gradle wrapper.
 
 ## Test

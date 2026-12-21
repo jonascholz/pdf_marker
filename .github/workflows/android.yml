@@ -1,8 +1,9 @@
 name: Android APK
 
-# Every push and pull request: debug + release build (the release unsigned) as a check.
-# Push to the default branch: the debug APK goes to the rolling pre-release "apk-dev".
-# Tag v1.2.3: signed release APK published as GitHub release v1.2.3.
+# Every push and pull request: release build as a check (signed when the release key secret is available).
+# Push to the default branch: the signed APK replaces the rolling release "latest" (marked as the latest release).
+# Tag v1.2.3: signed APK published as release v1.2.3.
+# All of them are the same app (one ID, one key), so each installs over the other.
 on:
   push:
     branches: ['**']
@@ -43,40 +44,29 @@ jobs:
       - run: npm ci --omit=dev --omit=optional
       - run: npm run assets
 
-      - name: Build APKs
+      - name: Build APK
         env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          PUBLISH: ${{ env.IS_RELEASE == 'true' || (github.event_name == 'push' && github.ref_name == github.event.repository.default_branch) }}
         run: |
-          # Fixed debug key so development APKs update in place; without it Gradle's default debug key signs.
-          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            export DEBUG_KEYSTORE="$RUNNER_TEMP/debug.keystore"
-            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$DEBUG_KEYSTORE"
-          fi
-          if [ "$IS_RELEASE" = true ]; then
-            if [ -z "$RELEASE_KEYSTORE_BASE64" ]; then
-              echo "::error::Release tag but no RELEASE_KEYSTORE_BASE64 secret: refusing to publish an unsigned APK."
-              exit 1
-            fi
+          if [ -n "$RELEASE_KEYSTORE_BASE64" ]; then
             export RELEASE_KEYSTORE="$RUNNER_TEMP/release.jks"
             echo "$RELEASE_KEYSTORE_BASE64" | base64 -d > "$RELEASE_KEYSTORE"
-            export VERSION_NAME="${GITHUB_REF_NAME#v}"
+          elif [ "$PUBLISH" = true ]; then
+            echo "::error::No RELEASE_KEYSTORE_BASE64 secret: refusing to publish an unsigned APK."
+            exit 1
           fi
-          ./gradlew assembleDebug assembleRelease --no-daemon
-          rm -f "$RUNNER_TEMP/debug.keystore" "$RUNNER_TEMP/release.jks"
+          if [ "$IS_RELEASE" = true ]; then export VERSION_NAME="${GITHUB_REF_NAME#v}"; fi
+          ./gradlew assembleRelease --no-daemon
+          rm -f "$RUNNER_TEMP/release.jks"
 
       - name: Name APK
         id: apk
         run: |
-          if [ "$IS_RELEASE" = true ]; then
-            NAME="pdf-reader-${GITHUB_REF_NAME}.apk"
-            cp app/build/outputs/apk/release/app-release.apk "$NAME"
-          else
-            NAME="pdf-reader-dev-${{ github.run_number }}.apk"
-            cp app/build/outputs/apk/debug/app-debug.apk "$NAME"
-          fi
+          if [ "$IS_RELEASE" = true ]; then NAME="pdf-reader-${GITHUB_REF_NAME}.apk"; else NAME="pdf-reader-${{ github.run_number }}.apk"; fi
+          cp app/build/outputs/apk/release/app-release.apk "$NAME"
           echo "name=$NAME" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
@@ -93,14 +83,15 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "${{ steps.apk.outputs.name }}" \
             --verify-tag --title "PDF Reader $GITHUB_REF_NAME" --generate-notes
 
-      # Rolling pre-release: always holds the newest development APK of the default branch.
-      - name: Publish development build
+      # Rolling release: always holds the newest build of the default branch.
+      - name: Publish latest build
         if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete apk-dev --cleanup-tag --yes || true
-          gh release create apk-dev "${{ steps.apk.outputs.name }}" \
-            --target "$GITHUB_SHA" --prerelease \
-            --title "Development build #${{ github.run_number }}" \
-            --notes "Debug build of ${GITHUB_SHA::7}. Installs next to the released app as \"PDF Reader (dev)\". For everyday use, take the latest release instead."
+          gh release delete apk-dev --cleanup-tag --yes || true # the old development pre-release
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest "${{ steps.apk.outputs.name }}" \
+            --target "$GITHUB_SHA" --latest \
+            --title "PDF Reader build ${{ github.run_number }}" \
+            --notes "Newest build of ${GITHUB_SHA::7}. Install the APK over any earlier build; highlights, comments and reading positions are kept."
