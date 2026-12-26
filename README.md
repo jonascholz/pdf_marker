@@ -8,7 +8,8 @@ A barebones Android PDF reader with a highlighter. No ads, no accounts, no track
 - Three round buttons stacked in the lower right corner (grey settings, orange highlight, blue comment; the active mode has a white ring). They stay there and keep their size while zoomed; a tap on the page hides or shows them:
   - **Highlight**: in highlight mode, drag over text to mark it like a highlighter (pastel orange). Drags that start off text still scroll.
   - **Comment**: in comment mode, drag over text, then type a comment; the passage turns pastel blue with a dot. Tap a commented passage (in any mode) to read, edit or delete the comment.
-  - **Settings**: *Undo* (the last highlight, comment change or clear; repeatable while the document is open), *Clear all* (every highlight and comment of the document, after a confirm), *Export annotated PDF* (saves a copy of the PDF with the highlights and comments as standard PDF annotations, readable by other PDF apps; the original file is not changed), *Night mode* (inverted page colors), *Buttons in a row* (side by side instead of stacked); both switches are remembered for all documents.
+  - **Settings**: *Contents* (the PDF's outline, if it has one: tap an entry to jump there), *Undo* (the last highlight, comment change or clear; repeatable while the document is open), *Clear all* (every highlight and comment of the document, after a confirm), *Export annotated PDF* (saves a copy of the PDF with the highlights and comments as standard PDF annotations, readable by other PDF apps; the original file is not changed), *Night mode* (inverted page colors), *Buttons in a row* (side by side instead of stacked); both switches are remembered for all documents.
+- Links in the PDF work: a tap on an internal link (e.g. in a table of contents) jumps there; external links open in the browser after a confirm. Back returns from a jump.
 - A thin line along the top of the screen shows the active mode (orange: highlight, blue: comment).
 - Highlights, comments and the reading position are saved per document on the device (not in the PDF file; use *Export annotated PDF* for a copy that has them), keyed by a SHA-256 of the file, so the same file keeps them wherever it is opened from.
 
@@ -29,7 +30,7 @@ One `Activity` (`app/src/main/java/.../MainActivity.java`, no library dependenci
 - Dependabot opens weekly update PRs for pdf.js, the CI actions and the Android Gradle plugin; CI validates the Gradle wrapper.
 
 ## Test
-`npm run check` runs `scripts/web-check.mjs`: the viewer in headless mobile Chromium with a generated PDF (render, text layer alignment, buttons, highlighting, comments, export, reload, reading position, rotated page, settings, undo, clear all, night mode, buttons in a row, pinch zoom). It needs a Chromium: set `CHROMIUM=/path/to/chrome`, or install Playwright's with `npx playwright-core install chromium`.
+`npm run check` runs `scripts/web-check.mjs`: the viewer in headless mobile Chromium with a generated PDF (render, text layer alignment, buttons, highlighting, comments, export, links, contents, back, reload, reading position, rotated page, settings, undo, clear all, night mode, buttons in a row, pinch zoom). It needs a Chromium: set `CHROMIUM=/path/to/chrome`, or install Playwright's with `npx playwright-core install chromium`.
 
 ## License
 MIT, see [LICENSE](LICENSE). Bundles [pdf.js](https://github.com/mozilla/pdf.js) (Apache-2.0; its license ships in the APK at `assets/pdfjs/LICENSE`).

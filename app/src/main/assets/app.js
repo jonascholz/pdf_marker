@@ -1,6 +1,7 @@
 // PDF viewer: all pages stacked at full width, pdf.js canvas + text layer per page.
 // Buttons in the lower right (a tap shows or hides them): settings, highlight mode, comment mode. In highlight mode, dragging over text marks it;
 // in comment mode, dragging over text marks it and asks for a comment (tap a commented passage to read or edit it).
+// The PDF's outline (Settings → Contents) and its links jump within the document; back returns.
 // Markings are rects in fractions of the page box, saved per document (keyed by a hash of the PDF bytes).
 import * as pdfjs from './pdfjs/pdf.min.mjs';
 
@@ -24,6 +25,7 @@ const app = window.Android ?? {
   exportChunk(b64) {
     this.parts.push(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)));
   },
+  openUrl: (url) => window.open(url, '_blank', 'noopener'),
   exportEnd() {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob(this.parts, { type: 'application/pdf' }));
@@ -39,6 +41,7 @@ const settingsEl = $('settings');
 const noteEl = $('note');
 const noteText = noteEl.querySelector('textarea');
 const msgEl = $('msg');
+const tocEl = $('toc');
 
 const MAX_CANVAS_PIXELS = 10e6;
 const pages = []; // { i, el, page, w, marksEl, canvas, task, want, tl, tlDiv, textReady, near }
@@ -89,6 +92,7 @@ async function main() {
     if (resumeAt && !touched && pages.length > resumeAt.i) scrollToAnchor(resumeAt);
   }
   positionLoaded = true;
+  buildToc(await pdf.getOutline().catch(() => null));
 }
 
 function parsePosition(json) {
@@ -398,6 +402,10 @@ const settingsActions = {
     exportPdf().catch((e) => alert('Export failed: ' + (e?.message ?? e)));
     return false;
   },
+  contents() {
+    tocEl.hidden = false;
+    return false;
+  },
   night: () => flipSwitch('night'),
   row: () => flipSwitch('row'),
 };
@@ -499,6 +507,115 @@ async function exportPdf() {
   ok(app.exportEnd());
 }
 
+// ---- Navigation: outline, links, back ----
+
+const jumps = []; // where each jump started, for back
+
+// Scrolls to page i, fraction f from its top; remembers where it came from.
+function jumpTo(i, f = 0) {
+  if (!pages[i]) return;
+  const from = topAnchor();
+  if (from) jumps.push(from);
+  if (jumps.length > 50) jumps.shift();
+  scrollToAnchor({ i, f });
+}
+
+// Back (Android back gesture): closes the contents or the comment editor, else undoes the last jump.
+// Returns false when there is nothing to go back from, and the app closes.
+window.goBack = () => {
+  if (!tocEl.hidden || !settingsEl.hidden) {
+    tocEl.hidden = settingsEl.hidden = true;
+    return true;
+  }
+  if (!noteEl.hidden) {
+    closeNote();
+    return true;
+  }
+  const a = jumps.pop();
+  if (!a) return false;
+  scrollToAnchor(a);
+  return true;
+};
+
+// A destination (named or explicit) → { i, f }, or null.
+async function resolveDest(dest) {
+  if (typeof dest === 'string') dest = await pdfDoc.getDestination(dest).catch(() => null);
+  if (!Array.isArray(dest)) return null;
+  const [ref, kind, ...args] = dest;
+  const i = Number.isInteger(ref) ? ref : ref && typeof ref === 'object' ? await pdfDoc.getPageIndex(ref).catch(() => -1) : -1;
+  if (!pages[i]) return null;
+  const top = { XYZ: args[1], FitH: args[0], FitBH: args[0], FitR: args[3] }[kind?.name];
+  if (typeof top !== 'number') return { i, f: 0 };
+  const vp = pages[i].page.getViewport({ scale: 1 });
+  const left = kind.name === 'XYZ' && typeof args[0] === 'number' ? args[0] : 0;
+  const [, y] = vp.convertToViewportPoint(left, top);
+  return { i, f: Math.min(1, Math.max(0, y / vp.height)) };
+}
+
+// Link or outline target: { dest } | { url } | { action } (named actions).
+async function followLink(link) {
+  if (link.dest != null) {
+    const to = await resolveDest(link.dest);
+    if (to) jumpTo(to.i, to.f);
+  } else if (link.action) {
+    const now = topAnchor()?.i ?? 0;
+    const i = { NextPage: now + 1, PrevPage: now - 1, FirstPage: 0, LastPage: pages.length - 1 }[link.action];
+    if (i != null) jumpTo(Math.min(pages.length - 1, Math.max(0, i)));
+  } else if (link.url && confirm(`Open this link in the browser?\n\n${link.url}`)) {
+    app.openUrl(link.url);
+  }
+}
+
+// Link annotations of a page as rects in fractions of the page box (loaded once, on the first tap).
+function pageLinks(p) {
+  p.links ??= p.page.getAnnotations({ intent: 'display' }).then((annots) => {
+    const vp = p.page.getViewport({ scale: 1 });
+    return annots
+      .filter((a) => a.subtype === 'Link' && (a.dest != null || a.url || a.action))
+      .map((a) => {
+        const [x1, y1] = vp.convertToViewportPoint(a.rect[0], a.rect[1]);
+        const [x2, y2] = vp.convertToViewportPoint(a.rect[2], a.rect[3]);
+        const r = [Math.min(x1, x2) / vp.width, Math.min(y1, y2) / vp.height, Math.abs(x2 - x1) / vp.width, Math.abs(y2 - y1) / vp.height];
+        return { r, dest: a.dest, url: a.url, action: a.action };
+      });
+  }).catch(() => []);
+  return p.links;
+}
+
+// The link under (x, y), or null.
+async function linkAt(x, y) {
+  const el = document.elementFromPoint(x, y)?.closest('.page');
+  if (!el) return null;
+  const p = pages[el.dataset.i];
+  const box = el.getBoundingClientRect();
+  const fx = (x - box.left) / box.width;
+  const fy = (y - box.top) / box.height;
+  const pad = 4 / box.width; // a little forgiving for fingers
+  return (await pageLinks(p)).find(({ r: [lx, ly, w, h] }) => fx >= lx - pad && fx <= lx + w + pad && fy >= ly - pad && fy <= ly + h + pad) ?? null;
+}
+
+// Settings → Contents: the outline as a list, nested items indented.
+function buildToc(outline) {
+  if (!outline?.length) return;
+  const list = tocEl.querySelector('.list');
+  const add = (items, depth) => {
+    for (const item of items) {
+      const b = document.createElement('button');
+      b.textContent = item.title || '…';
+      b.style.paddingLeft = `${14 + depth * 16}px`;
+      if (item.bold) b.style.fontWeight = '600';
+      b.addEventListener('click', () => {
+        tocEl.hidden = true;
+        followLink({ dest: item.dest, url: item.url, action: item.action });
+      });
+      list.append(b);
+      if (item.items?.length) add(item.items, depth + 1);
+    }
+  };
+  add(outline, 0);
+  settingsEl.querySelector('[data-action=contents]').hidden = false;
+}
+
 // ---- Comments ----
 
 let noteFor = null; // { i } an existing comment (index in marks) | { p, r } a new one
@@ -563,7 +680,12 @@ document.addEventListener('touchstart', (e) => {
     endDrag(false);
     return;
   }
-  if (e.target.closest?.('#controls, #settings, #note')) return; // they handle their own taps
+  if (e.target.closest?.('#controls, #settings, #note, #toc')) return; // they handle their own taps
+  if (!tocEl.hidden) {
+    tocEl.hidden = true; // a tap beside the contents only closes them
+    e.preventDefault();
+    return;
+  }
   if (!settingsEl.hidden) {
     settingsEl.hidden = true; // a tap beside the settings only closes them
     e.preventDefault();
@@ -597,9 +719,10 @@ document.addEventListener('touchend', (e) => {
   const dragged = drag?.started;
   endDrag(true);
   if (!e.touches.length && touch && !dragged && !touch.moved && e.timeStamp - touch.time < 300 && noteEl.hidden) {
-    const k = commentAt(touch.x, touch.y);
+    const { x, y } = touch;
+    const k = commentAt(x, y);
     if (k >= 0) openNote({ i: k });
-    else $('controls').hidden = !$('controls').hidden;
+    else linkAt(x, y).then((link) => (link ? followLink(link) : ($('controls').hidden = !$('controls').hidden)));
     e.preventDefault(); // no click: a tap does just this
   }
   touch = null;

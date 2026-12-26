@@ -87,6 +87,7 @@ body {
   text-align: left;
 }
 #settings button:active { background: #eee; }
+#settings button[hidden] { display: none; }
 #settings button:disabled { color: #aaa; background: none; }
 .switch { position: relative; width: 30px; height: 16px; margin-left: 16px; border-radius: 8px; background: #bbb; }
 .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: left 0.15s; }
@@ -130,6 +131,38 @@ body {
 .dark #settings button:disabled { color: #777; }
 .dark #note textarea { background: #1e1e1e; color: #e6e6e6; border-color: #555; }
 .dark #note [data-note=save] { color: #8ec0f5; }
+
+/* Contents: the outline, over the page. */
+#toc {
+  position: absolute;
+  top: calc(var(--cut-top) + 10px);
+  bottom: calc(var(--cut-bottom) + 10px);
+  left: calc(var(--cut-left) + 10px);
+  right: calc(var(--cut-right) + 10px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.3);
+  overflow: hidden;
+}
+#toc[hidden] { display: none; }
+#toc .head { padding: 12px 14px 8px; font-weight: 600; color: #222; }
+#toc .list { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 6px; }
+#toc .list button {
+  display: block;
+  width: 100%;
+  padding: 9px 14px;
+  border: 0;
+  background: none;
+  color: #222;
+  text-align: left;
+  font-size: 15px;
+}
+#toc .list button:active { background: #eee; }
+.dark #toc { background: #2c2c2c; }
+.dark #toc .head, .dark #toc .list button { color: #e6e6e6; }
+.dark #toc .list button:active { background: #3a3a3a; }
 
 /* Mode line for browser testing; the app draws it as a native view (MainActivity.markLine). */
 #mode { position: absolute; top: 0; left: 0; right: 0; height: 3px; }

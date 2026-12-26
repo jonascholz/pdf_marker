@@ -7,19 +7,53 @@ import { existsSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright-core';
-import { PDFDocument, PDFName, PDFArray, PDFDict, StandardFonts, degrees } from 'pdf-lib';
+import { PDFDocument, PDFName, PDFArray, PDFDict, PDFHexString, PDFString, StandardFonts, degrees } from 'pdf-lib';
 
 const ROOT = 'app/src/main/assets';
 const shots = process.argv[2] ?? join(tmpdir(), 'pdf-reader-check');
 await mkdir(shots, { recursive: true });
 
-// Test PDF: five A4 pages of text, the second one rotated 90°.
+// Test PDF: five A4 pages of text, the second one rotated 90°; an outline and links (page 3, lines 1 and 3).
 const doc = await PDFDocument.create();
 const font = await doc.embedFont(StandardFonts.Helvetica);
 for (let n = 0; n < 5; n++) {
   const page = doc.addPage([595, 842]);
   if (n === 1) page.setRotation(degrees(90));
   for (let l = 0; l < 30; l++) page.drawText(`Page ${n + 1} line ${l + 1}: the quick brown fox jumps over the lazy dog.`, { x: 60, y: 780 - l * 24, size: 14, font });
+}
+{
+  const ctx = doc.context;
+  const pg = doc.getPages();
+  const lineTop = (l) => 780 - (l - 1) * 24 + 16; // top of line l (1-based)
+  const dest = (n, l) => ctx.obj([pg[n].ref, PDFName.of('XYZ'), null, lineTop(l), null]);
+  doc.catalog.set(PDFName.of('Dests'), ctx.obj({ first20: dest(0, 20) })); // a named destination
+  const outlineRef = ctx.nextRef();
+  // Outline: Chapter 1 → p1; Part A → p3 (with Section A.1 → p4 line 10); Named → p1 line 20 by name.
+  const items = [['Chapter 1', dest(0, 1)], ['Part A', dest(2, 1), [['Section A.1', dest(3, 10)]]], ['Named', PDFName.of('first20')]];
+  const build = (list, parent) => {
+    const refs = list.map(() => ctx.nextRef());
+    list.forEach(([title, d, kids], k) => {
+      const dict = ctx.obj({ Title: PDFHexString.fromText(title), Parent: parent, Dest: d });
+      if (k > 0) dict.set(PDFName.of('Prev'), refs[k - 1]);
+      if (k < refs.length - 1) dict.set(PDFName.of('Next'), refs[k + 1]);
+      if (kids) {
+        const [first, last] = build(kids, refs[k]);
+        dict.set(PDFName.of('First'), first);
+        dict.set(PDFName.of('Last'), last);
+        dict.set(PDFName.of('Count'), ctx.obj(kids.length));
+      }
+      ctx.assign(refs[k], dict);
+    });
+    return [refs[0], refs[refs.length - 1]];
+  };
+  const [first, last] = build(items, outlineRef);
+  ctx.assign(outlineRef, ctx.obj({ Type: 'Outlines', First: first, Last: last, Count: 4 }));
+  doc.catalog.set(PDFName.of('Outlines'), outlineRef);
+  const link = (l, extra) => ctx.register(ctx.obj({ Type: 'Annot', Subtype: 'Link', Rect: [60, lineTop(l) - 20, 480, lineTop(l)], Border: [0, 0, 0], ...extra }));
+  pg[2].node.set(PDFName.of('Annots'), ctx.obj([
+    link(1, { Dest: dest(3, 5) }),
+    link(3, { A: ctx.obj({ S: 'URI', URI: PDFString.of('https://example.com/') }) }),
+  ]));
 }
 const pdfBytes = await doc.save();
 
@@ -326,6 +360,57 @@ await press('#settings [data-action=row]');
 row = await page.locator('#controls').boundingBox();
 check(row.width === 44 && row.height > 3 * 44, 'stacked again');
 await tap(100, 300);
+
+// Links: page 3 line 1 jumps to page 4 line 5; back returns. Line 3 opens the browser after a confirm.
+const pageTop = (n) => page.evaluate((n) => {
+  const r = document.querySelectorAll('.page')[n].getBoundingClientRect();
+  return -r.top / r.height; // how far into page n the top of the screen is
+}, n);
+await page.evaluate(() => document.querySelectorAll('.page')[2].scrollIntoView());
+await sleep(400);
+const before = await page.evaluate(() => scrollY);
+const p3l1 = await spanBox(2, 'line 1:');
+await tap(p3l1.x + 40, p3l1.y + p3l1.h / 2);
+await sleep(300);
+const lineTopF = (l) => (842 - (780 - (l - 1) * 24 + 16)) / 842;
+check(near(await pageTop(3), lineTopF(5), 0.01), 'link jumps to its destination', `${(await pageTop(3)).toFixed(3)} vs ${lineTopF(5).toFixed(3)}`);
+check(await page.isVisible('#controls'), 'a tap on a link does not hide the buttons');
+check((await page.evaluate(() => goBack())) === true && near(await page.evaluate(() => scrollY), before, 2), 'back returns to the link');
+check((await page.evaluate(() => goBack())) === false, 'back with nothing to return to lets the app close');
+await page.evaluate(() => { window.open = (u) => { window.__opened = u; }; });
+const p3l3 = await spanBox(2, 'line 3:');
+await tap(p3l3.x + 40, p3l3.y + p3l3.h / 2);
+await sleep(300);
+check((await page.evaluate(() => window.__opened)) === 'https://example.com/', 'external link opens after a confirm');
+
+// Settings → Contents: the outline, nested; an entry jumps there and closes the list; back returns.
+await press('#btn-settings');
+check(await page.isVisible('#settings [data-action=contents]'), 'contents offered for a PDF with an outline');
+await press('#settings [data-action=contents]');
+const entries = await page.locator('#toc .list button').allTextContents();
+check(await page.isVisible('#toc') && JSON.stringify(entries) === JSON.stringify(['Chapter 1', 'Part A', 'Section A.1', 'Named']), 'contents list the outline', JSON.stringify(entries));
+const indent = await page.locator('#toc .list button').evaluateAll((bs) => bs.map((b) => parseFloat(b.style.paddingLeft)));
+check(indent[2] > indent[1], 'nested entries indented', JSON.stringify(indent));
+await page.screenshot({ path: join(shots, '9a-contents.png') });
+const fromToc = await page.evaluate(() => scrollY);
+await press('#toc .list button >> text=Section A.1');
+await sleep(300);
+check(!(await page.isVisible('#toc')) && near(await pageTop(3), lineTopF(10), 0.01), 'contents entry jumps there', (await pageTop(3)).toFixed(3));
+await press('#btn-settings');
+await press('#settings [data-action=contents]');
+await press('#toc .list button >> text=Named');
+await sleep(300);
+check(near(await pageTop(0), lineTopF(20), 0.01), 'named destination resolved', (await pageTop(0)).toFixed(3));
+await page.evaluate(() => goBack());
+check(near(await pageTop(3), lineTopF(10), 0.01), 'back steps through the jumps');
+await press('#btn-settings');
+await press('#settings [data-action=contents]');
+await tap(195, 5); // outside the list (it fills the screen but for a margin)
+check(!(await page.isVisible('#toc')), 'tap beside the contents closes them');
+await press('#btn-settings');
+await press('#settings [data-action=contents]');
+check((await page.evaluate(() => goBack())) === true && !(await page.isVisible('#toc')), 'back closes the contents');
+await page.evaluate((y) => scrollTo(0, y), fromToc);
 
 // Pinch zoom: the buttons stay in the lower right corner of the screen at the same size.
 await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2.5 }); // a pinch zoom (synthetic pinches don't zoom headless)

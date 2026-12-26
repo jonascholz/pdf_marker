@@ -1,6 +1,7 @@
 package io.github.jonascholz.pdfreader;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.database.Cursor;
@@ -25,6 +26,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.Toast;
+import android.window.OnBackInvokedDispatcher;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -110,6 +112,12 @@ public class MainActivity extends Activity {
             return v.onApplyWindowInsets(insets);
         });
 
+        // Back: the page closes its panels or undoes a jump first (window.goBack), else the app goes away.
+        if (Build.VERSION.SDK_INT >= 33) {
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
+        }
+
         if (state != null) {
             doc = state.getParcelable("doc");
             if (doc == null) return; // the picker is still open; its result arrives in onActivityResult
@@ -118,6 +126,20 @@ public class MainActivity extends Activity {
         }
         if (doc == null) pickPdf();
         else open();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        handleBack(); // Android 12 and older; newer versions call the callback registered in onCreate
+    }
+
+    private void handleBack() {
+        web.evaluateJavascript("window.goBack ? goBack() : false", r -> {
+            if ("true".equals(r)) return;
+            if (isTaskRoot()) moveTaskToBack(true);
+            else finish();
+        });
     }
 
     private void pickPdf() {
@@ -315,6 +337,20 @@ public class MainActivity extends Activity {
             }
             runOnUiThread(MainActivity.this::askWhereToSave);
             return true;
+        }
+
+        /** External links (after the page asked the user): opens the browser or mail app. */
+        @JavascriptInterface
+        public void openUrl(String url) {
+            Uri u = Uri.parse(url);
+            String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
+            if (!scheme.equals("http") && !scheme.equals("https") && !scheme.equals("mailto")) return;
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, u));
+                } catch (ActivityNotFoundException ignored) {
+                }
+            });
         }
 
         @JavascriptInterface
